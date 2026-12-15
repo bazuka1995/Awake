@@ -197,6 +197,7 @@ class AwakeService : LifecycleService() {
     // Cached so evaluate() doesn't ask other processes every second.
     private var screenTimeoutMs = 30_000L
     private var keyguardLocked = false
+    private val keyguard by lazy { getSystemService(android.app.KeyguardManager::class.java) }
     private val timeoutObserver = object : android.database.ContentObserver(Handler(Looper.getMainLooper())) {
         override fun onChange(selfChange: Boolean) { readScreenTimeout() }
     }
@@ -422,6 +423,23 @@ class AwakeService : LifecycleService() {
     private fun cameraToScreen(h: Int) = if (settings.swapSides && h % 180 == 90) (h + 180) % 360 else h
 
     /** Displays whose natural (rotation 0) orientation is landscape, e.g. tablets: portrait is rotation 270 there. */
+    /** Since when the app in front has held the screen in another direction than Follow face wants (0 = it hasn't). */
+    private var appHeldSince = 0L
+
+    /**
+     * Follow face's rotation lock, [want] in Surface.ROTATION_* units. An app that sets its own direction (YouTube full
+     * screen) beats the lock, and only leaves full screen when you turn the phone with auto-rotate on. So when the
+     * screen stays turned away from what Follow face wants, and gravity agrees with it (you turned the phone, you're
+     * not lying on your side), hand over to auto-rotate until the screen follows, then lock again.
+     */
+    private fun faceLock(want: Int, edge: Int?, now: Long): Int {
+        val shown = getSystemService(android.hardware.display.DisplayManager::class.java)
+            .getDisplay(android.view.Display.DEFAULT_DISPLAY)?.rotation
+        val heldAway = shown != null && shown != want && edge == want
+        if (!heldAway) appHeldSince = 0 else if (appHeldSince == 0L) appHeldSince = now
+        return if (appHeldSince > 0 && now - appHeldSince > 1_500) ScreenController.AUTO_ROTATE else want
+    }
+
     private fun naturalLandscape(): Boolean {
         val rot = getSystemService(android.hardware.display.DisplayManager::class.java)
             .getDisplay(android.view.Display.DEFAULT_DISPLAY)?.rotation ?: return false
@@ -667,8 +685,13 @@ class AwakeService : LifecycleService() {
         // The app in front, and its rule. The inner screen can have its own rotation.
         val isUnfolded = unfolded
         val rulesLive = s.rulesLive
+        // Asked each time rather than remembered from the unlock broadcast: that broadcast doesn't always arrive (on
+        // 16 Dec it was missed, and app rules were ignored for 23 minutes as if the phone were still locked).
+        keyguardLocked = screenOn && keyguard.isKeyguardLocked
         // Not on the lock screen: the last app before the screen went off isn't what you're looking at.
-        val pkg = if (rulesLive && screenOn && !keyguardLocked) apps.poll() else null
+        val polled = if (rulesLive && screenOn && !keyguardLocked) apps.poll() else null
+        // Split screen: if either app has a rule, it applies.
+        val pkg = polled?.let { apps.onScreen.firstOrNull { p -> s.ruleFor(p) != null } ?: it }
         lastEvalPkg = pkg
         val rule = pkg?.let { s.ruleFor(it) }
         val rotationMode = rule?.rotation ?: (if (isUnfolded) s.unfoldedRotation else null) ?: s.rotation
@@ -980,7 +1003,7 @@ class AwakeService : LifecycleService() {
                 RotationMode.SYSTEM -> null
                 RotationMode.AUTO -> ScreenController.AUTO_ROTATE
                 RotationMode.PORTRAIT -> if (natLand) Surface.ROTATION_270 else Surface.ROTATION_0
-                RotationMode.FACE -> head / 90 // Surface.ROTATION_0..3 are 0..3: the same units as the head direction
+                RotationMode.FACE -> faceLock(head / 90, edge, now) // Surface.ROTATION_0..3 are 0..3, like the head direction
             }
         )
 

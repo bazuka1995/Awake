@@ -17,7 +17,6 @@ class ForegroundApp(private val context: Context) {
     private val labels = HashMap<String, String>()
 
     var current: String? = null; private set
-    private var currentAt = 0L
 
     private val allowed = Cached(5_000) {
         val ops = context.getSystemService(AppOpsManager::class.java)
@@ -29,20 +28,40 @@ class ForegroundApp(private val context: Context) {
     val permitted: Boolean get() = allowed.get()
     fun invalidate() = allowed.invalidate()
 
+    /** Each activity's last event: resumed or not, and when. */
+    private val activities = HashMap<String, Pair<Boolean, Long>>()
+
+    /** Apps on screen now, newest first: more than one in split screen. */
+    var onScreen: List<String> = emptyList(); private set
+
     fun poll(): String? {
-        if (!permitted) { current = null; return null }
+        if (!permitted) { current = null; onScreen = emptyList(); return null }
         val now = System.currentTimeMillis()
         // Events are stored a moment after their timestamp: look back a few seconds so one that landed late is
-        // still seen, and keep the newest by time.
+        // still seen. Each activity keeps only its newest event.
         val events = usm.queryEvents(since - 5_000, now)
         val e = UsageEvents.Event()
         while (events.hasNextEvent()) {
             events.getNextEvent(e)
             // The invisible notification-button activity isn't "the app in front".
-            if (e.eventType == UsageEvents.Event.ACTIVITY_RESUMED && e.className != NotifActionActivity::class.java.name &&
-                e.timeStamp >= currentAt) { current = e.packageName; currentAt = e.timeStamp }
+            if (e.className == NotifActionActivity::class.java.name) continue
+            val resumed = when (e.eventType) {
+                UsageEvents.Event.ACTIVITY_RESUMED -> true
+                UsageEvents.Event.ACTIVITY_PAUSED, UsageEvents.Event.ACTIVITY_STOPPED -> false
+                else -> continue
+            }
+            val key = e.packageName + "/" + e.className
+            if (e.timeStamp >= (activities[key]?.second ?: 0L)) activities[key] = resumed to e.timeStamp
         }
         since = now
+        // Forget activities that left a while ago.
+        activities.entries.removeAll { !it.value.first && now - it.value.second > 10 * 60_000L }
+        // The newest activity still resumed is in front. Tracking pauses (not just the newest resume) means a quick
+        // flash of Recents that closes again hands back to the app still open underneath; in split screen both
+        // apps stay resumed.
+        onScreen = activities.entries.filter { it.value.first }.sortedByDescending { it.value.second }
+            .map { it.key.substringBefore('/') }.distinct()
+        onScreen.firstOrNull()?.let { current = it }
         return current
     }
 
@@ -52,6 +71,16 @@ class ForegroundApp(private val context: Context) {
             val info = if (android.os.Build.VERSION.SDK_INT >= 33) pm.getApplicationInfo(pkg, PackageManager.ApplicationInfoFlags.of(0))
                 else @Suppress("DEPRECATION") pm.getApplicationInfo(pkg, 0)
             pm.getApplicationLabel(info).toString()
-        }.getOrDefault(pkg)
+        }.getOrElse { readable(pkg) }
     }
+}
+
+/**
+ * A name for an app Android won't tell us about (hidden from Awake): the last useful part of its package,
+ * e.g. "com.google.android.apps.nexuslauncher" → "Nexuslauncher".
+ */
+private fun readable(pkg: String): String {
+    val generic = setOf("android", "app", "apps", "mobile", "client", "main", "free", "pro")
+    val part = pkg.split('.').lastOrNull { it.length > 2 && it.lowercase() !in generic } ?: pkg
+    return part.replaceFirstChar { it.uppercase() }
 }
