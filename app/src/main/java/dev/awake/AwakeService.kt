@@ -449,7 +449,8 @@ class AwakeService : LifecycleService() {
 
     private fun onFace(r: FaceResult) {
         val now = SystemClock.elapsedRealtime()
-        lastLookMissed = !r.found
+        // "Missed" = this look didn't renew the sighting (nobody, or eyes shut when they must be open): retry soon.
+        lastLookMissed = !(r.found && (r.eyesOpen || !settings.requireEyesOpen))
         if (lookStartedAt > 0) {
             looksToday++
             cameraMsToday += now - lookStartedAt
@@ -469,10 +470,10 @@ class AwakeService : LifecycleService() {
             closedStreak = 0 // not seen: a single closed-eye check before this doesn't carry on
         }
         // Still there after a warning was cancelled by a look: keep it going.
-        if (r.found && (r.eyesOpen || !settings.requireEyesOpen) && now < lookedUntil) lookedUntil = now + maxOf(settings.faceGraceSec, settings.faceIntervalSec + 5, 10) * 1000L
+        if (r.found && (r.eyesOpen || !settings.requireEyesOpen) && now < lookedUntil) lookedUntil = now + maxOf(settings.faceGraceSec, settings.faceIntervalSec + 6, 10) * 1000L
         if (r.found && (r.eyesOpen || !settings.requireEyesOpen) && warnUntil > 0) {
             EventLog.add(LogKind.WARN, "Warning cancelled: saw you looking")
-            lookedUntil = now + maxOf(settings.faceGraceSec, settings.faceIntervalSec + 5, 10) * 1000L
+            lookedUntil = now + maxOf(settings.faceGraceSec, settings.faceIntervalSec + 6, 10) * 1000L
             endWarning()
         }
         if (r.found) {
@@ -576,7 +577,7 @@ class AwakeService : LifecycleService() {
         val resting = faceDownOnSurface || tilt.stillFor(s.restSec)
         val tiltOk = t != null && t in s.tiltMin..s.tiltMax && !(s.ignoreResting && resting)
         // Checking less often than the grace period: a sighting has to last until the next check.
-        val graceMs = maxOf(s.faceGraceSec, s.faceIntervalSec + 5) * 1000L
+        val graceMs = maxOf(s.faceGraceSec, s.faceIntervalSec * (if (heatLevel == 1) 2 else 1) + 6) * 1000L // warm: looks are twice as far apart
         val faceRecent = lastFaceAt > 0 && now - lastFaceAt < graceMs
         // Touching the screen means you're there: no need for the camera (or its status bar icon) until you stop.
         val touchRecent = screenOn && lastTouchAt > 0 && now - lastTouchAt < s.faceGraceSec * 1000L
@@ -712,9 +713,9 @@ class AwakeService : LifecycleService() {
         val looking = lookForAwake || lookForRotation || lookForAsleep
         // Just seen you: that sighting already keeps the screen on for the grace time, so the next look only needs to
         // land shortly before it runs out (the camera is the costliest thing Awake does).
-        // It leaves room for two quick retries (2 s apart) if that look misses. A forced look (phone turned, screen on,
-        // warning) always goes at once.
-        val onlyForPresence = lookForAwake && !warning && !lookForAsleep && pendingHead == null && lastLookAt != 0L
+        // That leaves room for a quick retry if it misses. A forced look (phone turned, screen on, warning) always goes at
+        // once, and Follow face keeps its own pace.
+        val onlyForPresence = lookForAwake && !warning && !lookForAsleep && !lookForRotation && pendingHead == null && lastLookAt != 0L
         val retry = onlyForPresence && faceRecent && lastLookMissed
         val dueAt = when {
             retry -> lastLookAt + 2_000
@@ -856,7 +857,7 @@ class AwakeService : LifecycleService() {
 
     /** Plain words for why a keep-on reason ended, for the history log. */
     private fun endedWhy(reason: String, s: Settings, t: Int?, resting: Boolean): String = when (reason) {
-        "Looking" -> "no face seen for ${maxOf(s.faceGraceSec, s.faceIntervalSec + 5)}s"
+        "Looking" -> "no face seen for ${maxOf(s.faceGraceSec, s.faceIntervalSec + 6)}s"
         "Dark, in hand" -> if (resting) "dark and phone put down" else "light came back, no face seen"
         "Angle" -> when {
             t == null -> "angle unknown"
