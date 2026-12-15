@@ -91,6 +91,8 @@ class AwakeService : LifecycleService() {
     private var lastTooDarkAt = 0L
     /** The last look found nobody: while a sighting is still running, retry quickly. */
     private var lastLookMissed = false
+    /** A sighting keeps "Looking" until then; its length is fixed when it happens (cooling down can't cut it short). */
+    private var faceSeenUntil = 0L
     private var lastBrightness: Int? = null
     private var lastReasons: List<String>? = null
     private var eyesOpen: Boolean? = null
@@ -332,6 +334,10 @@ class AwakeService : LifecycleService() {
         }
     }
 
+    /** How long a sighting keeps "Looking": the grace time, or long enough to reach the next look (twice as far apart while warm). */
+    private fun graceMsNow(): Long =
+        maxOf(settings.faceGraceSec, settings.faceIntervalSec * (if (heatLevel == 1) 2 else 1) + 6) * 1000L
+
     /** Which way is down when the phone is upright enough for gravity to say (null lying flat, e.g. held above you). */
     private fun uprightGravityAngle(): Int? {
         val t = tilt.tilt ?: return null
@@ -470,16 +476,16 @@ class AwakeService : LifecycleService() {
             closedStreak = 0 // not seen: a single closed-eye check before this doesn't carry on
         }
         // Still there after a warning was cancelled by a look: keep it going.
-        if (r.found && (r.eyesOpen || !settings.requireEyesOpen) && now < lookedUntil) lookedUntil = now + maxOf(settings.faceGraceSec, settings.faceIntervalSec + 6, 10) * 1000L
+        if (r.found && (r.eyesOpen || !settings.requireEyesOpen) && now < lookedUntil) lookedUntil = now + maxOf(graceMsNow(), 10_000L)
         if (r.found && (r.eyesOpen || !settings.requireEyesOpen) && warnUntil > 0) {
             EventLog.add(LogKind.WARN, "Warning cancelled: saw you looking")
-            lookedUntil = now + maxOf(settings.faceGraceSec, settings.faceIntervalSec + 6, 10) * 1000L
+            lookedUntil = now + maxOf(graceMsNow(), 10_000L)
             endWarning()
         }
         if (r.found) {
             eyesOpen = r.eyesOpen
             updateHead(r.headAngle, r.headSure, now)
-            if (r.eyesOpen || !settings.requireEyesOpen) lastFaceAt = now
+            if (r.eyesOpen || !settings.requireEyesOpen) { lastFaceAt = now; faceSeenUntil = now + graceMsNow() }
             lastTooDarkAt = 0
         } else {
             eyesOpen = null
@@ -577,8 +583,7 @@ class AwakeService : LifecycleService() {
         val resting = faceDownOnSurface || tilt.stillFor(s.restSec)
         val tiltOk = t != null && t in s.tiltMin..s.tiltMax && !(s.ignoreResting && resting)
         // Checking less often than the grace period: a sighting has to last until the next check.
-        val graceMs = maxOf(s.faceGraceSec, s.faceIntervalSec * (if (heatLevel == 1) 2 else 1) + 6) * 1000L // warm: looks are twice as far apart
-        val faceRecent = lastFaceAt > 0 && now - lastFaceAt < graceMs
+        val faceRecent = lastFaceAt > 0 && now < faceSeenUntil
         // Touching the screen means you're there: no need for the camera (or its status bar icon) until you stop.
         val touchRecent = screenOn && lastTouchAt > 0 && now - lastTouchAt < s.faceGraceSec * 1000L
 
@@ -695,7 +700,7 @@ class AwakeService : LifecycleService() {
 
         // Look for a face when it matters: to decide on staying awake, or to set the rotation.
         // Not when the light sensor already says it's too dark to see anything.
-        val lookForAwake = !pocketed && (((s.faceMode || now < lookedUntil) && others.isEmpty() && !asleepHold && !touchRecent) || warning)
+        val lookForAwake = !pocketed && (((s.faceMode || now < lookedUntil) && others.isEmpty() && !asleepHold && !(touchRecent && now - lastTouchAt < s.faceGraceSec * 1000L - 8_000)) || warning)
         // Follow face with gravity in charge while upright: the camera only matters lying flat (held above you).
         val gravityRules = rotationMode == RotationMode.FACE && !s.faceBeatsGravity && uprightGravityAngle() != null
         val lookForRotation = rotationMode == RotationMode.FACE && !pocketed && !gravityRules
@@ -718,8 +723,8 @@ class AwakeService : LifecycleService() {
         val onlyForPresence = lookForAwake && !warning && !lookForAsleep && !lookForRotation && pendingHead == null && lastLookAt != 0L
         val retry = onlyForPresence && faceRecent && lastLookMissed
         val dueAt = when {
-            retry -> lastLookAt + 2_000
-            onlyForPresence && faceRecent -> maxOf(lastLookAt + interval * 1000L, lastFaceAt + graceMs - 8_000)
+            retry -> maxOf(lastLookAt + 2_000, faceSeenUntil - 8_000)
+            onlyForPresence && faceRecent -> maxOf(lastLookAt + interval * 1000L, faceSeenUntil - 8_000)
             else -> lastLookAt + interval * 1000L
         }
         if (screenOn && cameraOk && !luxDark && looking && !face.isLooking && now >= dueAt) {
@@ -857,7 +862,7 @@ class AwakeService : LifecycleService() {
 
     /** Plain words for why a keep-on reason ended, for the history log. */
     private fun endedWhy(reason: String, s: Settings, t: Int?, resting: Boolean): String = when (reason) {
-        "Looking" -> "no face seen for ${maxOf(s.faceGraceSec, s.faceIntervalSec + 6)}s"
+        "Looking" -> "no face seen for ${graceMsNow() / 1000}s"
         "Dark, in hand" -> if (resting) "dark and phone put down" else "light came back, no face seen"
         "Angle" -> when {
             t == null -> "angle unknown"
