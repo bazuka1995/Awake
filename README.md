@@ -3,7 +3,7 @@ An Android app to stop your phone from going to sleep. It combines the ideas beh
 
 ## Tabs (the floating pill at the bottom, or swipe left and right)
 
-Each tab starts with a status card and a "Right now" card that shows what that section is seeing and deciding. Tap the status card to see the history.
+Each tab starts with a status card and a "Right now" card that shows what that section is seeing and deciding. Tap the status card to see the history. Its Copy button copies it as plain text (with the "Why it turned off" filter, just those entries), to paste into a chat or bug report.
 
 - **Eyes (Eye presence)**
   - **Caffeinate**: a big keep-on button with an optional timer (15 min to 2 h), and "keep on while charging". While it's on it is the only thing shown as keeping the screen on, and the angle, hand and face checks rest to save battery. By default it ends (with its timer) when you turn the screen off, and when Falling asleep sees you nod off; both can be changed in Settings.

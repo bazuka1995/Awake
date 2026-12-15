@@ -78,10 +78,19 @@ fun HistorySheet(onDismiss: () -> Unit) {
     var onlyOff by remember { mutableStateOf(false) }
     val shown = if (onlyOff) entries.filter { it.kind == LogKind.OFF || it.kind == LogKind.WARN || it.kind == LogKind.SLEEP } else entries
     val time = remember { DateFormat.getTimeInstance(DateFormat.SHORT) }
+    val clipboard = androidx.compose.ui.platform.LocalClipboardManager.current
+    val context = androidx.compose.ui.platform.LocalContext.current
     val day = remember { DateFormat.getDateInstance(DateFormat.MEDIUM) }
     ModalBottomSheet(onDismissRequest = onDismiss) {
         Row(Modifier.padding(horizontal = 24.dp), verticalAlignment = Alignment.CenterVertically) {
             Text("History", style = MaterialTheme.typography.headlineSmall, modifier = Modifier.weight(1f))
+            // Plain text, oldest first, of what's shown: to paste into a chat or a bug report.
+            TextButton(onClick = {
+                val stamp = java.text.SimpleDateFormat("yyyy-MM-dd HH:mm:ss", java.util.Locale.ROOT)
+                val text = shown.asReversed().joinToString("\n") { "${stamp.format(Date(it.at))} ${it.kind} ${it.text}" }
+                clipboard.setText(androidx.compose.ui.text.AnnotatedString(text))
+                android.widget.Toast.makeText(context, "Copied ${shown.size} entries", android.widget.Toast.LENGTH_SHORT).show()
+            }, enabled = shown.isNotEmpty()) { Text("Copy") }
             TextButton(onClick = { EventLog.clear() }) { Text("Clear") }
         }
         Row(Modifier.padding(horizontal = 24.dp, vertical = 8.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
