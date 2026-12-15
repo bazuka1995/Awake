@@ -7,9 +7,9 @@ Each tab starts with a status card and a "Right now" card that shows what that s
 
 - **Eyes (Eye presence)**
   - A big keep-on button with an optional timer (15 min to 2 h), and "keep on while charging".
-  - *Keep on while I'm looking*: the front camera checks for your face every few seconds, optionally only when your eyes are open. When it's too dark for the camera, it can fall back to Hand presence.
-  - *Dim first*: before the screen goes off, it dims for a few seconds. Touch the screen or look at it to keep it on.
-  - *Pause when I fall asleep*: while a video or music plays, if your eyes stay closed for the time you set, it pauses playback and lets the screen sleep.
+  - *Keep on while I'm looking*: the front camera checks for your face every few seconds, optionally only when your eyes are open. Touching the screen also counts as being there, so the camera isn't used while you're scrolling. When it's too dark for the camera, it can fall back to Hand presence.
+  - *Dim first*: before the screen goes off, it fades darker for a few seconds. Touch the screen or look at it to keep it on; if it sees you, it stays on while you keep looking.
+  - *Pause when I fall asleep*: while a video or music plays and you're holding the phone, if your eyes stay closed for the time you set (seen closed twice in a row, so a blink doesn't count), it pauses playback and lets the screen sleep. Never with the phone resting on a table or bedside, or with the screen off.
 - **Hand (Hand presence)**
   - *Angle*: keep on while the phone is tilted within a range (0° flat face up, 90° upright, 180° face down above you).
   - *Not when resting on a surface*: lying back with the phone above your face and lying face down on a table both read about 180°. A phone in your hand always wobbles slightly, so the angle only counts while the gyroscope sees that wobble, and not when the proximity sensor is covered face down.
@@ -23,7 +23,7 @@ Each tab starts with a status card and a "Right now" card that shows what that s
   - The inner (unfolded) screen can have its own rotation, and can keep the screen on while unfolded.
 - **Apps**: per-app rules (rotation and keep-on), and presets such as "Video apps" and "Photo apps" that set many apps at once.
 - **Settings**
-  - Permissions and the status notification, which can also show as an Android 16 Live Update.
+  - Permissions and the status notification. Its status bar icon can show always, while the screen is kept on, or never. While Caffeinate is on it can show as an Android 16 Live Update: a status bar chip that counts down the timer.
   - *Schedules*: change settings from a time, sunrise or sunset, until a time, sunrise, sunset or until you fall asleep.
   - *Battery guard*: pauses camera checks when the battery is low or the phone is hot.
   - *MacroDroid / Tasker* commands, the history, and "turn everything off".
@@ -33,7 +33,7 @@ All the rules work together: the screen stays on if any one of them says so.
 ## Quick Settings tiles and widget
 
 - Tiles: **Caffeinate** (keep-on button), **Rotation** (cycles the modes) and **Eye presence**.
-- A home screen widget shows what's keeping the screen on, with Keep on, Eyes and Rotation buttons.
+- A home screen widget shows what's keeping the screen on, with Keep on, Eyes and Rotation buttons. Made taller, it also shows the rotation and when it last saw your face; made narrower, the buttons show icons only.
 
 ## Automation (MacroDroid, Tasker)
 
