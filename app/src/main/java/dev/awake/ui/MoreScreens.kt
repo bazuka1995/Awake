@@ -504,9 +504,11 @@ fun CalibrationWizard(s: Settings, onDismiss: () -> Unit) {
 
 // ===================== Settings: automation =====================
 
-private const val AutomationHelp = """Send an intent (broadcast) with action
+private const val AutomationHelp = """Send an intent, target Broadcast, with action
 dev.awake.COMMAND
-and any of these extras:
+and package
+dev.awake
+(Android only delivers it when the package is set) and any of these extras:
 
 keep_on: true, false or toggle
 timer: minutes, used with keep_on

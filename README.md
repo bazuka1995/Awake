@@ -37,7 +37,7 @@ All the rules work together: the screen stays on if any one of them says so.
 
 ## Automation (MacroDroid, Tasker)
 
-Send a broadcast with action `dev.awake.COMMAND` and any of these extras:
+Send a broadcast with action `dev.awake.COMMAND` and package `dev.awake` (Android only delivers it when the package is set: in MacroDroid "Send intent" or Tasker "Send Intent", target Broadcast, package dev.awake), with any of these extras:
 
 | Extra | Values |
 |---|---|
