@@ -15,6 +15,13 @@ import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.animation.AnimatedContent
+import androidx.compose.animation.slideInVertically
+import androidx.compose.animation.slideOutVertically
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.input.nestedscroll.NestedScrollConnection
+import androidx.compose.ui.input.nestedscroll.NestedScrollSource
+import androidx.compose.ui.input.nestedscroll.nestedScroll
+import androidx.compose.ui.unit.IntOffset
 import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.core.FastOutSlowInEasing
 import androidx.compose.animation.core.tween
@@ -114,26 +121,49 @@ class MainActivity : ComponentActivity() {
             }
         }
 
-        Box(Modifier.fillMaxSize().background(MaterialTheme.colorScheme.surfaceContainer)) {
+        // The floating pill hides while you scroll down, and comes back when you scroll up,
+        // reach the bottom of the page, or change tab.
+        val pillShown = remember { mutableStateOf(true) }
+        LaunchedEffect(tab) { pillShown.value = true }
+        val pillScroll = remember {
+            object : NestedScrollConnection {
+                override fun onPostScroll(consumed: Offset, available: Offset, source: NestedScrollSource): Offset {
+                    // Only when the page really moved, so pushing past the bottom doesn't hide it again.
+                    if (consumed.y < -2f) pillShown.value = false
+                    else if (consumed.y > 2f) pillShown.value = true
+                    return Offset.Zero
+                }
+            }
+        }
+
+        Box(
+            Modifier.fillMaxSize().background(MaterialTheme.colorScheme.surfaceContainer).nestedScroll(pillScroll)
+        ) {
             val effects = MaterialTheme.motionScheme.defaultEffectsSpec<Float>()
             AnimatedContent(
                 targetState = tab,
                 transitionSpec = { fadeIn(effects) togetherWith fadeOut(effects) },
                 label = "tab",
             ) { current ->
-                when (current) {
-                    Tab.Eyes -> EyesScreen(settings, status, perms)
-                    Tab.Hand -> HandScreen(settings, status)
-                    Tab.Rotate -> RotateScreen(settings, status, perms)
-                    Tab.Apps -> AppsScreen(settings, status, perms)
-                    Tab.App -> AppSettingsScreen(settings, status, perms)
+                CompositionLocalProvider(LocalPillShown provides pillShown) {
+                    when (current) {
+                        Tab.Eyes -> EyesScreen(settings, status, perms)
+                        Tab.Hand -> HandScreen(settings, status)
+                        Tab.Rotate -> RotateScreen(settings, status, perms)
+                        Tab.Apps -> AppsScreen(settings, status, perms)
+                        Tab.App -> AppSettingsScreen(settings, status, perms)
+                    }
                 }
             }
-            PillBar(
-                selected = tab,
-                onSelect = { tab = it },
+            val spatial = MaterialTheme.motionScheme.defaultSpatialSpec<IntOffset>()
+            AnimatedVisibility(
+                visible = pillShown.value,
+                enter = slideInVertically(spatial) { it * 2 } + fadeIn(effects),
+                exit = slideOutVertically(spatial) { it * 2 } + fadeOut(effects),
                 modifier = Modifier.align(Alignment.BottomCenter).navigationBarsPadding().padding(bottom = 16.dp),
-            )
+            ) {
+                PillBar(selected = tab, onSelect = { tab = it })
+            }
         }
     }
 

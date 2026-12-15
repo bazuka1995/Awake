@@ -46,6 +46,9 @@ data class Perms(
     val openNotificationSettings: () -> Unit,
 )
 
+/** Whether the floating pill is showing; pages set it back to true when scrolled to the bottom. */
+val LocalPillShown = staticCompositionLocalOf<MutableState<Boolean>?> { null }
+
 /** One live line in a tab's "Right now" card. */
 data class LiveLine(val icon: ImageVector, val text: String)
 
@@ -55,11 +58,16 @@ data class LiveLine(val icon: ImageVector, val text: String)
  */
 @Composable
 fun Page(title: String, status: Status, live: List<LiveLine> = emptyList(), content: @Composable ColumnScope.() -> Unit) {
+    val scroll = rememberScrollState()
+    // At the bottom of the page (or a page too short to scroll), bring the floating pill back.
+    val pillShown = LocalPillShown.current
+    val atBottom = !scroll.canScrollForward
+    LaunchedEffect(atBottom) { if (atBottom) pillShown?.value = true }
     Column(
         Modifier
             .fillMaxSize()
             .statusBarsPadding() // outside the scroll, so content never slides under the clock
-            .verticalScroll(rememberScrollState())
+            .verticalScroll(scroll)
             .padding(bottom = 120.dp), // room for the floating pill
     ) {
         Text(
