@@ -24,7 +24,7 @@ class ScreenController(private val context: Context) {
     private var params: WindowManager.LayoutParams? = null
     private var wakeLock: PowerManager.WakeLock? = null
 
-    private val overlayAllowed = Cached(5_000) { SysSettings.canDrawOverlays(context) }
+    private val overlayAllowed = Cached(2_000) { SysSettings.canDrawOverlays(context) }
     val canOverlay get() = overlayAllowed.get()
 
     /** [watchTouches]: keep the invisible window even when it isn't needed for anything else, to notice touches. */

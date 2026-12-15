@@ -89,6 +89,8 @@ class AwakeService : LifecycleService() {
     private var lastFaceAt = 0L
     private var lastLookAt = 0L
     private var lastTooDarkAt = 0L
+    /** The last look found nobody: while a sighting is still running, retry quickly. */
+    private var lastLookMissed = false
     private var lastBrightness: Int? = null
     private var lastReasons: List<String>? = null
     private var eyesOpen: Boolean? = null
@@ -447,6 +449,7 @@ class AwakeService : LifecycleService() {
 
     private fun onFace(r: FaceResult) {
         val now = SystemClock.elapsedRealtime()
+        lastLookMissed = !r.found
         if (lookStartedAt > 0) {
             looksToday++
             cameraMsToday += now - lookStartedAt
@@ -561,7 +564,8 @@ class AwakeService : LifecycleService() {
         val useFace = (s.faceMode && overarching == null) || rotationMode == RotationMode.FACE
         // The light sensor rides along with the motion sensors; face features want it to skip pointless dark looks.
         // Auto and Portrait need no sensors: only while Awake is open, so the Rotate tab can say which way it's turned.
-        if (screenOn && (watchMotion || useFace || asleepWatch || (MainActivity.visible && rotationMode != RotationMode.SYSTEM)))
+        if (screenOn && (watchMotion || useFace || asleepWatch || (MainActivity.visible && rotationMode != RotationMode.SYSTEM) ||
+                (s.pocketDetection && overarching == null && ((s.whileCharging && charging) || (s.unfoldedKeepOn && isUnfolded)))))
             tilt.start() else tilt.stop()
         tilt.threshold = s.motionThreshold
 
@@ -708,13 +712,20 @@ class AwakeService : LifecycleService() {
         val looking = lookForAwake || lookForRotation || lookForAsleep
         // Just seen you: that sighting already keeps the screen on for the grace time, so the next look only needs to
         // land shortly before it runs out (the camera is the costliest thing Awake does).
-        val onlyForPresence = lookForAwake && !warning && !lookForAsleep && pendingHead == null
-        val dueAt = maxOf(lastLookAt + interval * 1000L, if (onlyForPresence && faceRecent) lastFaceAt + graceMs - 4_000 else 0L)
+        // It leaves room for two quick retries (2 s apart) if that look misses. A forced look (phone turned, screen on,
+        // warning) always goes at once.
+        val onlyForPresence = lookForAwake && !warning && !lookForAsleep && pendingHead == null && lastLookAt != 0L
+        val retry = onlyForPresence && faceRecent && lastLookMissed
+        val dueAt = when {
+            retry -> lastLookAt + 2_000
+            onlyForPresence && faceRecent -> maxOf(lastLookAt + interval * 1000L, lastFaceAt + graceMs - 8_000)
+            else -> lastLookAt + interval * 1000L
+        }
         if (screenOn && cameraOk && !luxDark && looking && !face.isLooking && now >= dueAt) {
             lastLookAt = now
             lookStartedAt = now
             recentLooks.addLast(now)
-            face.look(eyes = s.requireEyesOpen || lookForAsleep)
+            face.look(eyes = s.requireEyesOpen || s.asleepMode) // with Falling asleep on, a look must never report closed eyes as open
         }
 
         // Follow face: the last direction seen. When the camera can't tell (no face, too dark), keep it: only fall back to

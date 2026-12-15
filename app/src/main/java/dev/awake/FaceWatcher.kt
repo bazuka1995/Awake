@@ -169,8 +169,9 @@ class FaceWatcher(private val context: Context, private val onResult: (FaceResul
             if (frames <= SKIP_FRAMES) return
             val luma = averageLuma(media)
             brightest = maxOf(brightest, luma)
-            // Black frames (dark room, covered camera): no face can be found, so don't run the detector, and stop early.
-            if (luma < DARK_LUMA) {
+            // Black frames (covered camera, pitch dark): no face can be found, so don't run the detector, and stop early.
+            // Merely dim frames still get the detector: a face lit by the screen can be found in them.
+            if (luma < BLACK_LUMA) {
                 if (++darkFrames >= 2) finish(FaceResult(false, false, lastExtra, tooDark = true, brightness = brightest))
                 return
             }
@@ -228,6 +229,7 @@ class FaceWatcher(private val context: Context, private val onResult: (FaceResul
         private const val TAG = "FaceWatcher"
         /** Below this the picture is too dark to judge, so "no face" means "can't tell". */
         private const val DARK_LUMA = 30
+        private const val BLACK_LUMA = 10
         private const val LOOK_TIMEOUT_MS = 3_000L
         private const val SKIP_FRAMES = 2
         private const val MAX_FRAMES = 4

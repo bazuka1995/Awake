@@ -192,30 +192,35 @@ object EventLog {
 
     // Saving the whole list is the costly part, so entries are saved in batches: 10 s after the last one, off the
     // main thread (and right away when the service stops).
+    // One writer thread, so saves land in order and a clear can't be undone by an older save.
     private val saver = android.os.Handler(android.os.Looper.getMainLooper())
-    private val saveSoon = Runnable { val list = entries.value; kotlin.concurrent.thread(name = "awake-log") { write(list) } }
+    private val writer = java.util.concurrent.Executors.newSingleThreadExecutor()
+    private var savePending = false
+    private val saveSoon = Runnable { savePending = false; val list = entries.value; writer.execute { write(list) } }
 
     fun add(kind: LogKind, text: String) {
         entries.value = (listOf(LogEntry(System.currentTimeMillis(), kind, text)) + entries.value).take(MAX)
-        saver.removeCallbacks(saveSoon)
-        saver.postDelayed(saveSoon, 10_000)
+        // At most 10 s after the first unsaved entry (a steady trickle can't keep putting it off).
+        if (!savePending) { savePending = true; saver.postDelayed(saveSoon, 10_000) }
     }
 
-    /** Save now (the service is stopping). */
+    /** Save now (the service is stopping), and wait briefly for it. */
     fun flush() {
-        saver.removeCallbacks(saveSoon)
-        write(entries.value)
+        saver.removeCallbacks(saveSoon); savePending = false
+        val list = entries.value
+        runCatching { writer.submit { write(list) }.get(2, java.util.concurrent.TimeUnit.SECONDS) }
     }
 
-    @Synchronized private fun write(list: List<LogEntry>) {
+    private fun write(list: List<LogEntry>) {
         val a = JSONArray()
         list.forEach { a.put(JSONObject().put("t", it.at).put("k", it.kind.name).put("x", it.text)) }
         context?.getSharedPreferences("awake_log", Context.MODE_PRIVATE)?.edit()?.putString("log", a.toString())?.apply()
     }
 
     fun clear() {
-        saver.removeCallbacks(saveSoon)
+        saver.removeCallbacks(saveSoon); savePending = false
         entries.value = emptyList()
-        context?.getSharedPreferences("awake_log", Context.MODE_PRIVATE)?.edit()?.clear()?.apply()
+        val c = context
+        writer.execute { c?.getSharedPreferences("awake_log", Context.MODE_PRIVATE)?.edit()?.clear()?.apply() }
     }
 }
