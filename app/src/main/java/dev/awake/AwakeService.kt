@@ -51,6 +51,8 @@ class AwakeService : LifecycleService() {
         private const val TAG = "Awake"
         /** Below this the front camera can't make out a face, so don't bother opening it. */
         private const val DARK_LUX = 3f
+        /** Darker than this with the proximity sensor covered: in a pocket or bag. */
+        private const val POCKET_LUX = 10f
         /** Longest gap between Follow-face checks once the picture has been steady for a while. */
         private const val MAX_ROTATION_LOOK_SEC = 30
         /** Trust the last face direction this long without seeing the face again (e.g. a dark room). */
@@ -99,6 +101,9 @@ class AwakeService : LifecycleService() {
     private var pendingCount = 0
     /** You changed rotation yourself: Awake leaves it alone until then. */
     private var rotationHandsOffUntil = 0L
+    private var pocketSince = 0L
+    private var wasPocketed = false
+    private var wasGravityRules = false
     private var lastUnfolded: Boolean? = null
     private var fgTypes = -1
     private var cameraNote: String? = null
@@ -290,7 +295,18 @@ class AwakeService : LifecycleService() {
      * A face check saw your head pointing [h]. Follow face only switches to a new direction when two checks agree
      * and the phone was actually turned recently: one odd reading while you hold it still can't flip the screen.
      */
-    private fun updateHead(h: Int, now: Long) {
+    private fun updateHead(h: Int, sure: Boolean, now: Long) {
+        // Head tilted about halfway between two directions: the face counts as seen, but says nothing about rotation.
+        if (!sure) { Log.d(TAG, "face direction unclear (tilted ~45°): ignored for rotation"); return }
+        // Phone upright and gravity says otherwise: gravity is the more reliable of the two, unless you chose to let
+        // the camera win (reading lying on your side), and then it needs one more matching check than usual.
+        val gravity = uprightGravityAngle()
+        val disagrees = gravity != null && h != gravity
+        if (disagrees && !settings.faceBeatsGravity) {
+            pendingHead = null; pendingCount = 0; steadyLooks++
+            Log.d(TAG, "face says $h, gravity says $gravity: going with gravity")
+            return
+        }
         headSeenAt = now
         val current = headAngle
         when {
@@ -299,7 +315,7 @@ class AwakeService : LifecycleService() {
             else -> {
                 if (h == pendingHead) pendingCount++ else { pendingHead = h; pendingCount = 1 }
                 val turned = now - tilt.lastTurnAt < TURN_WINDOW_MS
-                val needed = settings.rotationConfirmLooks.coerceIn(1, 4)
+                val needed = settings.rotationConfirmLooks.coerceIn(1, 4) + if (disagrees) 1 else 0
                 if (pendingCount >= needed && (turned || current == null)) {
                     headAngle = h; pendingHead = null; pendingCount = 0; steadyLooks = 0
                 } else if (pendingCount >= needed) {
@@ -308,6 +324,12 @@ class AwakeService : LifecycleService() {
                 }
             }
         }
+    }
+
+    /** Which way is down when the phone is upright enough for gravity to say (null lying flat, e.g. held above you). */
+    private fun uprightGravityAngle(): Int? {
+        val t = tilt.tilt ?: return null
+        return if (t in 35..145) tilt.downEdge?.times(90) else null
     }
 
     /** You changed rotation yourself (Quick Settings, or the rotate button): leave it to you for a while. */
@@ -446,7 +468,7 @@ class AwakeService : LifecycleService() {
         }
         if (r.found) {
             eyesOpen = r.eyesOpen
-            updateHead(r.headAngle, now)
+            updateHead(r.headAngle, r.headSure, now)
             if (r.eyesOpen || !settings.requireEyesOpen) lastFaceAt = now
             lastTooDarkAt = 0
         } else {
@@ -550,14 +572,25 @@ class AwakeService : LifecycleService() {
         val luxDark = lux != null && lux < DARK_LUX
         val dark = luxDark || (lastTooDarkAt > 0 && now - lastTooDarkAt < (s.faceIntervalSec * 2_000L).coerceIn(10_000L, 60_000L))
 
-        val others = if (overarching != null) listOf(overarching) else buildList {
+        // Pocket or bag (or the sensor and camera covered): the proximity sensor is covered and it's dark. Then nothing
+        // automatic keeps the screen on and the camera isn't used; only Caffeinate, a schedule or an app rule still do.
+        val pocketNow = s.pocketDetection && screenOn && tilt.proximityNear && (lux == null || lux < POCKET_LUX) &&
+            now - lastTouchAt > 3_000 // touching it means you're using it, whatever the sensor says
+        if (!pocketNow) pocketSince = 0 else if (pocketSince == 0L) pocketSince = now
+        val pocketed = pocketSince > 0 && now - pocketSince >= 2_000
+        if (pocketed != wasPocketed) {
+            EventLog.add(LogKind.INFO, if (pocketed) "In a pocket or covered: nothing automatic keeps it on" else "Out of the pocket / uncovered")
+            wasPocketed = pocketed
+        }
+
+        val others = if (overarching != null) listOf(overarching) else if (pocketed) emptyList() else buildList {
             if (s.whileCharging && charging) add("Charging")
             if (s.unfoldedKeepOn && isUnfolded) add("Unfolded")
             if (s.tiltMode && tiltOk) add("Angle")
             if (s.heldMode && t != null && !resting) add("In hand")
         }
         val found = when {
-            !s.faceMode || overarching != null -> others
+            !s.faceMode || overarching != null || pocketed -> others
             faceRecent -> others + "Looking"
             touchRecent -> others + "Touching"
             // Can't see you: fall back to KinScreen-style "is it in a hand?"
@@ -624,7 +657,7 @@ class AwakeService : LifecycleService() {
         // Warn before sleeping: when the last reason ends, dim first; a touch or a look cancels.
         val reasonsAwake = reasons.isNotEmpty()
         if (reasonsAwake) { if (warnUntil > 0) endWarning() }
-        else if (wasAwake && screenOn && s.warnBeforeSleep && !asleepHold && warnUntil == 0L && screen.canOverlay &&
+        else if (wasAwake && screenOn && s.warnBeforeSleep && !asleepHold && !pocketed && warnUntil == 0L && screen.canOverlay &&
             now - lastTouchAt > systemTimeoutMs() - s.warnSec * 1000L
         ) {
             warnUntil = now + s.warnSec * 1000L
@@ -649,8 +682,13 @@ class AwakeService : LifecycleService() {
 
         // Look for a face when it matters: to decide on staying awake, or to set the rotation.
         // Not when the light sensor already says it's too dark to see anything.
-        val lookForAwake = ((s.faceMode || now < lookedUntil) && others.isEmpty() && !asleepHold && !touchRecent) || warning
-        val lookForRotation = rotationMode == RotationMode.FACE
+        val lookForAwake = !pocketed && (((s.faceMode || now < lookedUntil) && others.isEmpty() && !asleepHold && !touchRecent) || warning)
+        // Follow face with gravity in charge while upright: the camera only matters lying flat (held above you).
+        val gravityRules = rotationMode == RotationMode.FACE && !s.faceBeatsGravity && uprightGravityAngle() != null
+        val lookForRotation = rotationMode == RotationMode.FACE && !pocketed && !gravityRules
+        // Just laid flat (or above you): gravity can't tell any more, so look right away.
+        if (wasGravityRules && !gravityRules && lookForRotation) { lastLookAt = 0; steadyLooks = 0 }
+        wasGravityRules = gravityRules
         val lookForAsleep = asleepWatch && !asleepHold
         val interval = when {
             // A new direction was seen once: check again soon to confirm it.
@@ -672,6 +710,7 @@ class AwakeService : LifecycleService() {
         if (headAngle != null && now - headSeenAt >= HEAD_MEMORY_MS && tilt.lastTurnAt > headSeenAt) {
             headAngle = null; pendingHead = null; pendingCount = 0 // old and the phone moved since: start again from gravity
         }
+        if (gravityRules) { headAngle = uprightGravityAngle(); pendingHead = null; pendingCount = 0 }
         val head = headAngle ?: edge?.times(90)
         val orientation = when (rotationMode) {
             RotationMode.SYSTEM -> ActivityInfo.SCREEN_ORIENTATION_UNSPECIFIED
@@ -682,7 +721,11 @@ class AwakeService : LifecycleService() {
         if (orientation != lastOrientation) {
             if (lastOrientation != null && screenOn) EventLog.add(LogKind.ROTATE, "Screen: ${orientationLabel(orientation)}" +
                 when (rotationMode) {
-                    RotationMode.FACE -> if (headAngle != null && now - headSeenAt < HEAD_MEMORY_MS) " (following your face)" else " (by gravity, face not seen)"
+                    RotationMode.FACE -> when {
+                        gravityRules -> " (upright: by gravity)"
+                        headAngle != null && now - headSeenAt < HEAD_MEMORY_MS -> " (following your face)"
+                        else -> " (by gravity, face not seen)"
+                    }
                     else -> " (${rotationMode.label})"
                 })
             lastOrientation = orientation
@@ -782,7 +825,7 @@ class AwakeService : LifecycleService() {
             lastWidgetKey = widgetKey
             lifecycleScope.launch { AwakeWidget.refresh(this@AwakeService) }
         }
-        updateNotification(status, s, faceKnown = head != null && headAngle != null && now - headSeenAt < HEAD_MEMORY_MS, overarching = overarching.takeIf { reasons.isNotEmpty() })
+        updateNotification(status, s, faceKnown = !gravityRules && head != null && headAngle != null && now - headSeenAt < HEAD_MEMORY_MS, overarching = overarching.takeIf { reasons.isNotEmpty() })
     }
 
     /** Plain words for why a keep-on reason ended, for the history log. */

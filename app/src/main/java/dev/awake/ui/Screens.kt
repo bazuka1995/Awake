@@ -418,11 +418,15 @@ fun EyesScreen(s: Settings, status: Status, perms: Perms) = Page("Eye presence",
 fun HandScreen(s: Settings, status: Status) = Page("Hand presence", status, handLines(s, status)) {
     var wizard by remember { mutableStateOf(false) }
     if (wizard) CalibrationWizard(s) { wizard = false }
-    SettingsGroup(null, listOf {
+    SettingsGroup(null, listOf({
         ActionRow("Set up for how you hold it", if (s.customMotionThreshold > 0f) "Calibrated. Run again any time." else
             "Three quick steps: in your hand, put down, and lying back. Fixes the screen turning off while you hold it above you.",
             Icons.Rounded.Tune, { Icon(Icons.Rounded.ChevronRight, null) }) { wizard = true }
-    })
+    }, {
+        SwitchRow("Pocket detection", "With the top of the screen covered in the dark (a pocket or bag, or something on top of it), " +
+            "nothing automatic keeps it on and the camera isn't used. Caffeinate, schedules and app rules still do.",
+            s.pocketDetection, { v -> SettingsStore.update { it.copy(pocketDetection = v) } }, Icons.Rounded.Backpack)
+    }))
     SettingsGroup("Angle", buildList {
         add {
             SwitchRow("Keep on at certain angles", "Stays on while you hold the phone, sleeps when you put it down flat",
@@ -524,7 +528,7 @@ fun RotateScreen(s: Settings, status: Status, perms: Perms) = Page("Rotate", sta
             )
         }
     })
-    SettingsGroup("Follow face", listOf {
+    SettingsGroup("Follow face", listOf({
         var n by remember(s.rotationConfirmLooks) { mutableFloatStateOf(s.rotationConfirmLooks.toFloat()) }
         val looks = n.roundToInt()
         ControlRow("Checks before turning", if (looks == 1) "1 look" else "$looks looks",
@@ -534,7 +538,15 @@ fun RotateScreen(s: Settings, status: Status, perms: Perms) = Page("Rotate", sta
             Slider(value = n, onValueChange = { n = it }, valueRange = 1f..4f, steps = 2,
                 onValueChangeFinished = { SettingsStore.update { it.copy(rotationConfirmLooks = n.roundToInt()) } })
         }
-    })
+    }, {
+        SwitchRow("Trust gravity while upright", "When the camera and the phone's tilt disagree, go with the tilt, and only " +
+            "use the camera with the phone lying flat (held above you). Saves battery, but reading on your side turns too. " +
+            "Off: the camera can win, after one extra matching check.",
+            !s.faceBeatsGravity, { v -> SettingsStore.update { it.copy(faceBeatsGravity = !v) } }, Icons.Rounded.Height)
+    }, {
+        SwitchRow("Swap landscape sides", "Turn on if landscape comes out upside down on your phone",
+            s.swapSides, { v -> SettingsStore.update { it.copy(swapSides = v) } }, Icons.Rounded.SwapHoriz)
+    }))
     SettingsGroup("When you rotate yourself", listOf {
         var min by remember(s.rotationPauseMin) { mutableFloatStateOf(s.rotationPauseMin.toFloat()) }
         ControlRow("Leave it to you for", "${min.roundToInt()} min",
@@ -545,14 +557,6 @@ fun RotateScreen(s: Settings, status: Status, perms: Perms) = Page("Rotate", sta
         }
     })
     UnfoldedGroup(s, status, perms)
-    val faceUsed = s.rotation == RotationMode.FACE || s.unfoldedRotation == RotationMode.FACE ||
-        (s.appRules.values + s.presets.map { it.rule }).any { it.rotation == RotationMode.FACE }
-    if (faceUsed) {
-        SettingsGroup("Follow face", listOf {
-            SwitchRow("Swap landscape sides", "Turn on if landscape comes out upside down on your phone",
-                s.swapSides, { v -> SettingsStore.update { it.copy(swapSides = v) } }, Icons.Rounded.SwapHoriz)
-        })
-    }
 }
 
 // ---------- App settings ----------

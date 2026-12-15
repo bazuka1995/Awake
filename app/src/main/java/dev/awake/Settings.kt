@@ -63,6 +63,11 @@ data class Settings(
     val rotationPauseMin: Int = 5,
     /** Follow face: matching camera checks in a row before the screen turns to a new direction. */
     val rotationConfirmLooks: Int = 2,
+    /** Follow face, phone upright: when the camera and gravity disagree the camera wins (reading lying on your side).
+     *  Off: gravity wins while upright, and the camera only decides with the phone flat (e.g. held above you). */
+    val faceBeatsGravity: Boolean = true,
+    /** Proximity covered in the dark: in a pocket or bag (or the sensor is covered), so nothing automatic keeps it on. */
+    val pocketDetection: Boolean = true,
 
     /** Per-app rules, by package name. */
     val appRules: Map<String, AppRule> = emptyMap(),
@@ -180,6 +185,8 @@ object SettingsStore {
             swapSides = sp.getBoolean("swapSides", d.swapSides),
             rotationPauseMin = sp.getInt("rotationPauseMin", d.rotationPauseMin),
             rotationConfirmLooks = sp.getInt("rotationConfirmLooks", d.rotationConfirmLooks),
+            faceBeatsGravity = sp.getBoolean("faceBeatsGravity", d.faceBeatsGravity),
+            pocketDetection = sp.getBoolean("pocketDetection", d.pocketDetection),
             appRules = decodeRules(sp.getString("appRules", null)),
             presets = decodePresets(sp.getString("presets", null)),
             appRulesOn = sp.getBoolean("appRulesOn", d.appRulesOn),
@@ -233,6 +240,8 @@ object SettingsStore {
             .putBoolean("swapSides", s.swapSides)
             .putInt("rotationPauseMin", s.rotationPauseMin)
             .putInt("rotationConfirmLooks", s.rotationConfirmLooks)
+            .putBoolean("faceBeatsGravity", s.faceBeatsGravity)
+            .putBoolean("pocketDetection", s.pocketDetection)
             .putString("appRules", encodeRules(s.appRules))
             .putString("presets", encodePresets(s.presets))
             .putBoolean("appRulesOn", s.appRulesOn)

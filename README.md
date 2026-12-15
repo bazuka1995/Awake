@@ -15,11 +15,13 @@ Each tab starts with a status card and a "Right now" card that shows what that s
   - *Not when resting on a surface*: lying back with the phone above your face and lying face down on a table both read about 180°. A phone in your hand always wobbles slightly, so the angle only counts while the gyroscope sees that wobble, and not when the proximity sensor is covered face down.
   - *In your hand*: keep on at any angle while the phone moves like it's held.
   - *Setup wizard*: three 6-second steps (in your hand, put down, lying back) tune the wobble threshold and the angle range to you.
+  - *Pocket detection*: with the proximity sensor covered in the dark (a pocket, a bag, something on top of the phone), nothing automatic keeps the screen on and the camera isn't used. Caffeinate, schedules and app rules still do.
 - **Rotate**
   - *System*: Android's own rotation setting is in charge.
   - *Auto*: the screen turns with the phone.
   - *Portrait*: always portrait, in every app, even lying on your side.
   - *Follow face*: the screen turns to match which way your head points instead of which way is down. It only turns after you turn the phone and the camera agrees a set number of times in a row (1–4), so one odd reading can't flip it. When the camera can't tell, it keeps the current direction. Apps that choose their own direction (such as YouTube fullscreen, with its swipe gestures and Back) still get it.
+  - Camera readings with your head tilted about halfway between two directions are ignored, and a reading that disagrees with gravity needs one extra check. Optionally, *Trust gravity while upright* lets the tilt win and uses the camera only with the phone flat.
   - *When you rotate yourself*: tap auto-rotate or the rotate button and Awake leaves rotation to you for a while (1–30 min).
   - The inner (unfolded) screen can have its own rotation, and can keep the screen on while unfolded.
 - **Apps**: per-app rules (rotation and keep-on), and presets such as "Video apps" and "Photo apps" that set many apps at once. An app rule that keeps the screen on is shown as the only reason, like Caffeinate.

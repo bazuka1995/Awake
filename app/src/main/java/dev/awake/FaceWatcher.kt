@@ -1,6 +1,7 @@
 package dev.awake
 
 import android.content.Context
+import kotlin.math.abs
 import android.os.Handler
 import android.os.Looper
 import android.util.Log
@@ -34,6 +35,8 @@ data class FaceResult(
     val tooDark: Boolean = false,
     /** Brightest frame's average brightness, 0–255. */
     val brightness: Int = 0,
+    /** The head is clearly at [headAngle]: tilted well under halfway towards the next direction. */
+    val headSure: Boolean = true,
 )
 
 /**
@@ -165,8 +168,11 @@ class FaceWatcher(private val context: Context, private val onResult: (FaceResul
                 val eyesOpen = eyes.isEmpty() || eyes.max() > EYES_OPEN
                 // The camera sees you mirrored, so a face that needed turning by `extra`
                 // clockwise in the camera image has its head pointing `extra` clockwise on the screen.
-                Log.d(TAG, "face at +$extra° (camera $base°), eyes open $eyesOpen, brightness $brightest")
-                finish(FaceResult(true, eyesOpen, extra, brightness = brightest))
+                Log.d(TAG, "face at +$extra° (camera $base°), eyes open $eyesOpen, roll ${face.headEulerAngleZ.toInt()}°, brightness $brightest")
+                // The detector also finds faces tilted up to ~45°, so a head halfway between two directions can match
+                // either. Its own tilt estimate says how far off it is; past [SURE_ROLL] the direction is a guess.
+                val sure = abs(face.headEulerAngleZ) < SURE_ROLL
+                finish(FaceResult(true, eyesOpen, extra, brightness = brightest, headSure = sure))
                 return
             }
             if (frames >= SKIP_FRAMES + MAX_FRAMES) {
@@ -209,5 +215,6 @@ class FaceWatcher(private val context: Context, private val onResult: (FaceResul
         private const val SKIP_FRAMES = 2
         private const val MAX_FRAMES = 6
         private const val EYES_OPEN = 0.35f
+        private const val SURE_ROLL = 28f
     }
 }
