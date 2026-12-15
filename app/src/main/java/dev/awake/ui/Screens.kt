@@ -616,9 +616,9 @@ fun AppSettingsScreen(s: Settings, status: Status, perms: Perms) = Page("Setting
                 s.notifOnLockScreen, { v -> SettingsStore.update { it.copy(notifOnLockScreen = v) } }, Icons.Rounded.Lock)
         },
         {
-            SwitchRow("Show as a Live Update", "Android 16+: a chip in the status bar with what is keeping the screen on " +
-                "(\"Looking\", \"12:30\", \"Dim 3s\"). Island-style apps that show Live Updates pick it up too. " +
-                "Android always shows Live Updates expanded, so it's kept short while it is one. Not shown while you're in Awake itself.",
+            SwitchRow("Live Update while Caffeinate is on", "Android 16+: a chip in the status bar while the keep-on button is on, " +
+                "counting down when there's a timer. Android always shows Live Updates expanded, so it's kept short then; " +
+                "the rest of the time it's an ordinary notification you can collapse. Not shown while you're in Awake itself.",
                 s.notifLiveUpdate, { v -> SettingsStore.update { it.copy(notifLiveUpdate = v) } }, Icons.Rounded.Bolt)
         },
         {

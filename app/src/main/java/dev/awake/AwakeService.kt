@@ -681,7 +681,7 @@ class AwakeService : LifecycleService() {
     }
 
     private fun channelFor(s: Settings, awake: Boolean): String {
-        val icon = (s.notifLiveUpdate && awake) || s.notifIcon == NotifIcon.ALWAYS || (s.notifIcon == NotifIcon.WHILE_AWAKE && awake)
+        val icon = (s.notifLiveUpdate && s.keepOn) || s.notifIcon == NotifIcon.ALWAYS || (s.notifIcon == NotifIcon.WHILE_AWAKE && awake)
         return when {
             !icon -> CH_MIN
             s.notifHighPriority -> CH_HIGH
@@ -738,23 +738,17 @@ class AwakeService : LifecycleService() {
             if (st.tiltDeg != null && st.holdState != null) add("Phone: ${st.tiltDeg}°, ${st.holdState.lowercase()}")
             st.note?.let { add(it) }
         }
-        val chip = when {
-            st.warningSec != null -> "Dim ${st.warningSec}s"
-            !st.awake -> null
-            st.timerLeftSec != null -> "%d:%02d".format(st.timerLeftSec / 60, st.timerLeftSec % 60)
-            else -> st.reasons.firstOrNull()?.take(12)
-        }
-        val n = NotifContent(title, short, lines.joinToString("\n"), st.awake, chip)
+        val n = NotifContent(title, short, lines.joinToString("\n"), st.awake)
         // Rebuild only when something shown changes (text, look settings, or the buttons' labels).
         val key = listOf(n, s.notifIcon, s.notifHighPriority, s.notifStateIcon, s.notifDetails, s.notifButtons,
-            s.notifOnLockScreen, s.notifLiveUpdate, s.keepOn, st.rotationMode)
+            s.notifOnLockScreen, s.notifLiveUpdate, s.keepOn, s.timerEndsAt, st.rotationMode)
         if (key == lastNotifKey) return
         lastNotifKey = key
         lastNotif = n
         getSystemService(NotificationManager::class.java).notify(NOTIF_ID, buildNotification(n))
     }
 
-    private data class NotifContent(val title: String, val short: String, val details: String, val awake: Boolean, val chip: String? = null)
+    private data class NotifContent(val title: String, val short: String, val details: String, val awake: Boolean)
 
     private fun buildNotification(n: NotifContent): Notification {
         val s = SettingsStore.value
@@ -775,12 +769,18 @@ class AwakeService : LifecycleService() {
                     else -> NotificationCompat.PRIORITY_LOW
                 }
             )
-        // Live Update (Android 16+): a status bar chip while the screen is being kept on.
-        if (s.notifLiveUpdate && n.chip != null) {
-            b.setRequestPromotedOngoing(true).setShortCriticalText(n.chip)
+        // Live Update (Android 16+): a status bar chip, only while Caffeinate (the keep-on button) is on.
+        // Android always shows those expanded; the rest of the time it's an ordinary, collapsible notification.
+        val live = s.notifLiveUpdate && s.keepOn
+        if (live) {
+            b.setRequestPromotedOngoing(true)
+            if (s.timerEndsAt > 0) {
+                // The chip counts down by itself.
+                b.setWhen(s.timerEndsAt).setUsesChronometer(true).setChronometerCountDown(true)
+            } else b.setShortCriticalText("On")
         }
         // Android always shows Live Updates expanded, so keep them compact: no long details then.
-        if (s.notifDetails && n.details.isNotEmpty() && !(s.notifLiveUpdate && n.chip != null)) b.setStyle(NotificationCompat.BigTextStyle().bigText(n.details))
+        if (s.notifDetails && n.details.isNotEmpty() && !live) b.setStyle(NotificationCompat.BigTextStyle().bigText(n.details))
         if (s.notifButtons) {
             b.addAction(0, if (s.keepOn) "Let sleep" else "Keep on", action(ACTION_KEEP, 1))
                 .addAction(0, "Rotate", action(ACTION_ROTATE, 2))
@@ -790,7 +790,7 @@ class AwakeService : LifecycleService() {
             .setOngoing(true)
             .setOnlyAlertOnce(true)
             .setSilent(true)
-            .setShowWhen(false)
+            .setShowWhen(live && s.timerEndsAt > 0)
             .setForegroundServiceBehavior(NotificationCompat.FOREGROUND_SERVICE_IMMEDIATE)
             .build()
     }
