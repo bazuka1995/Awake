@@ -222,7 +222,7 @@ fun BatteryGroup(s: Settings, status: Status) = SettingsGroup("Battery guard", b
 private val DayLetters = listOf(Calendar.SUNDAY to "S", Calendar.MONDAY to "M", Calendar.TUESDAY to "T",
     Calendar.WEDNESDAY to "W", Calendar.THURSDAY to "T", Calendar.FRIDAY to "F", Calendar.SATURDAY to "S")
 
-private fun daysText(days: Set<Int>) = when {
+internal fun daysText(days: Set<Int>) = when {
     days.size == 7 -> "Every day"
     days == setOf(Calendar.SATURDAY, Calendar.SUNDAY) -> "Weekends"
     days == (Calendar.MONDAY..Calendar.FRIDAY).toSet() -> "Weekdays"
@@ -237,7 +237,7 @@ private fun changesText(o: Overrides) = buildList {
     o.rotation?.let { add("Rotation ${it.label}") }
 }.joinToString().ifEmpty { "No changes" }
 
-private fun newSchedule() = Schedule(
+internal fun newSchedule() = Schedule(
     id = UUID.randomUUID().toString(), name = "Bedtime",
     start = Trigger(TriggerKind.SUNSET), end = Trigger(TriggerKind.ASLEEP),
     changes = Overrides(faceMode = true, asleepMode = true, rotation = RotationMode.FACE),
@@ -319,7 +319,7 @@ private fun TriRow(label: String, v: Boolean?, onChange: (Boolean?) -> Unit) {
 }
 
 @Composable
-private fun ScheduleSheet(initial: Schedule, s: Settings, onDismiss: () -> Unit) {
+internal fun ScheduleSheet(initial: Schedule, s: Settings, onDismiss: () -> Unit) {
     var sc by remember { mutableStateOf(initial) }
     val isNew = s.schedules.none { it.id == initial.id }
     val usesSun = listOf(sc.start, sc.end).any { it.kind == TriggerKind.SUNRISE || it.kind == TriggerKind.SUNSET }

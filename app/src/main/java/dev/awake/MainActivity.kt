@@ -14,7 +14,9 @@ import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
 import androidx.activity.result.contract.ActivityResultContracts
-import androidx.compose.animation.AnimatedContent
+import androidx.compose.foundation.pager.HorizontalPager
+import androidx.compose.foundation.pager.rememberPagerState
+import kotlinx.coroutines.launch
 import androidx.compose.animation.slideInVertically
 import androidx.compose.animation.slideOutVertically
 import androidx.compose.ui.geometry.Offset
@@ -30,13 +32,11 @@ import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.animation.shrinkHorizontally
 import androidx.compose.animation.AnimatedVisibility
-import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
-import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.semantics.Role
@@ -66,7 +66,10 @@ class MainActivity : ComponentActivity() {
     private fun AwakeUi() {
         val settings by SettingsStore.flow.collectAsStateWithLifecycle()
         val status by StatusStore.flow.collectAsStateWithLifecycle()
-        var tab by rememberSaveable { mutableStateOf(Tab.Eyes) }
+        // Swipe left and right between tabs; the pill follows, and tapping the pill scrolls there.
+        val pager = rememberPagerState { Tab.entries.size }
+        val tab = Tab.entries[pager.targetPage]
+        val scope = rememberCoroutineScope()
 
         // Re-check permissions whenever we come back from a system settings page.
         var resumes by remember { mutableIntStateOf(0) }
@@ -140,17 +143,14 @@ class MainActivity : ComponentActivity() {
             Modifier.fillMaxSize().background(MaterialTheme.colorScheme.surfaceContainer).nestedScroll(pillScroll)
         ) {
             val effects = MaterialTheme.motionScheme.defaultEffectsSpec<Float>()
-            AnimatedContent(
-                targetState = tab,
-                transitionSpec = { fadeIn(effects) togetherWith fadeOut(effects) },
-                label = "tab",
-            ) { current ->
+            HorizontalPager(state = pager, beyondViewportPageCount = 1, key = { it }) { page ->
                 CompositionLocalProvider(LocalPillShown provides pillShown) {
-                    when (current) {
+                    when (Tab.entries[page]) {
                         Tab.Eyes -> EyesScreen(settings, status, perms)
                         Tab.Hand -> HandScreen(settings, status)
                         Tab.Rotate -> RotateScreen(settings, status, perms)
                         Tab.Apps -> AppsScreen(settings, status, perms)
+                        Tab.Schedules -> SchedulesScreen(settings, status)
                         Tab.App -> AppSettingsScreen(settings, status, perms)
                     }
                 }
@@ -162,7 +162,7 @@ class MainActivity : ComponentActivity() {
                 exit = slideOutVertically(spatial) { it * 2 } + fadeOut(effects),
                 modifier = Modifier.align(Alignment.BottomCenter).navigationBarsPadding().padding(bottom = 16.dp),
             ) {
-                PillBar(selected = tab, onSelect = { tab = it })
+                PillBar(selected = tab, onSelect = { scope.launch { pager.animateScrollToPage(it.ordinal) } })
             }
         }
     }
@@ -208,7 +208,7 @@ private fun PillItem(tab: Tab, selected: Boolean, onClick: () -> Unit) {
         color = container, contentColor = content,
         modifier = Modifier.height(48.dp).semantics { role = Role.Tab },
     ) {
-        Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.padding(horizontal = 14.dp)) {
+        Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.padding(horizontal = 12.dp)) {
             Icon(tab.icon, contentDescription = if (selected) null else tab.label, modifier = Modifier.size(24.dp))
             AnimatedVisibility(
                 visible = selected,

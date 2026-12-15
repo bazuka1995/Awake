@@ -288,32 +288,47 @@ private fun AppPicker(exclude: Set<String>, multi: Boolean, onDone: (Set<String>
     val all = remember { launcherApps(context) }
     var query by remember { mutableStateOf("") }
     var chosen by remember { mutableStateOf(emptySet<String>()) }
-    ModalBottomSheet(onDismissRequest = onDismiss) {
-        Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.padding(horizontal = 16.dp)) {
-            OutlinedTextField(
-                value = query, onValueChange = { query = it },
-                placeholder = { Text("Search apps") }, leadingIcon = { Icon(Icons.Rounded.Search, null) },
-                singleLine = true, shape = RoundedCornerShape(28.dp), modifier = Modifier.weight(1f),
-            )
-            if (multi) {
-                Spacer(Modifier.width(8.dp))
-                Button(onClick = { onDone(chosen) }, enabled = chosen.isNotEmpty()) { Text("Add ${chosen.size}") }
-            }
-        }
-        val shown = all.filter { it.pkg !in exclude && (query.isBlank() || it.label.contains(query, ignoreCase = true)) }
-        LazyColumn(Modifier.fillMaxWidth().heightIn(max = 520.dp), contentPadding = PaddingValues(vertical = 8.dp)) {
-            items(shown, key = { it.pkg }) { app ->
-                Row(
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(16.dp),
-                    modifier = Modifier.fillMaxWidth().clickable {
-                        if (multi) chosen = if (app.pkg in chosen) chosen - app.pkg else chosen + app.pkg
-                        else onDone(setOf(app.pkg))
-                    }.padding(horizontal = 24.dp, vertical = 10.dp),
-                ) {
-                    AppIcon(app.pkg)
-                    Text(app.label, style = MaterialTheme.typography.bodyLarge, modifier = Modifier.weight(1f))
-                    if (multi) Checkbox(checked = app.pkg in chosen, onCheckedChange = null)
+    // A full page rather than a bottom sheet: the search stays at the top and the list ends above the keyboard.
+    androidx.compose.ui.window.Dialog(
+        onDismissRequest = onDismiss,
+        properties = androidx.compose.ui.window.DialogProperties(usePlatformDefaultWidth = false, decorFitsSystemWindows = false),
+    ) {
+        Surface(color = MaterialTheme.colorScheme.surfaceContainer, modifier = Modifier.fillMaxSize()) {
+            Column(Modifier.fillMaxSize().safeDrawingPadding()) {
+                Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.padding(horizontal = 4.dp, vertical = 4.dp)) {
+                    IconButton(onClick = onDismiss) { Icon(Icons.Rounded.Close, "Close") }
+                    Text(if (multi) "Choose apps" else "Choose an app", style = MaterialTheme.typography.titleLarge,
+                        modifier = Modifier.weight(1f).padding(start = 4.dp))
+                    if (multi) Button(onClick = { onDone(chosen) }, enabled = chosen.isNotEmpty(),
+                        modifier = Modifier.padding(end = 12.dp)) { Text("Add ${chosen.size}") }
+                }
+                OutlinedTextField(
+                    value = query, onValueChange = { query = it },
+                    placeholder = { Text("Search apps") }, leadingIcon = { Icon(Icons.Rounded.Search, null) },
+                    trailingIcon = { if (query.isNotEmpty()) IconButton(onClick = { query = "" }) { Icon(Icons.Rounded.Clear, "Clear") } },
+                    singleLine = true, shape = RoundedCornerShape(28.dp),
+                    modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp),
+                )
+                val shown = all.filter { it.pkg !in exclude && (query.isBlank() || it.label.contains(query, ignoreCase = true)) }
+                LazyColumn(Modifier.fillMaxWidth().weight(1f), contentPadding = PaddingValues(top = 8.dp, bottom = 8.dp)) {
+                    items(shown, key = { it.pkg }) { app ->
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(16.dp),
+                            modifier = Modifier.fillMaxWidth().clickable {
+                                if (multi) chosen = if (app.pkg in chosen) chosen - app.pkg else chosen + app.pkg
+                                else onDone(setOf(app.pkg))
+                            }.padding(horizontal = 24.dp, vertical = 10.dp),
+                        ) {
+                            AppIcon(app.pkg)
+                            Text(app.label, style = MaterialTheme.typography.bodyLarge, modifier = Modifier.weight(1f))
+                            if (multi) Checkbox(checked = app.pkg in chosen, onCheckedChange = null)
+                        }
+                    }
+                    if (shown.isEmpty()) item {
+                        Text("No apps match \"$query\"", color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            modifier = Modifier.padding(24.dp))
+                    }
                 }
             }
         }

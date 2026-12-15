@@ -26,6 +26,7 @@ enum class Tab(val label: String, val icon: ImageVector) {
     Hand("Hand", Icons.Rounded.PanTool),
     Rotate("Rotate", Icons.Rounded.ScreenRotation),
     Apps("Apps", Icons.Rounded.Apps),
+    Schedules("Schedules", Icons.Rounded.Event),
     App("Settings", Icons.Rounded.Settings),
 }
 
@@ -267,6 +268,7 @@ fun liveLinesFor(tab: Tab, s: Settings, st: Status) = when (tab) {
     Tab.Hand -> handLines(s, st)
     Tab.Rotate -> rotateLines(s, st)
     Tab.Apps -> appsLines(s, st)
+    Tab.Schedules -> scheduleLines(s, st)
     Tab.App -> settingsLines(s, st)
 }
 
@@ -651,7 +653,6 @@ fun AppSettingsScreen(s: Settings, status: Status, perms: Perms) = Page("Setting
                 s.asleepEndsCaffeinate, { v -> SettingsStore.update { it.copy(asleepEndsCaffeinate = v) } }, Icons.Rounded.Bedtime)
         },
     ))
-    SchedulesGroup(s, status)
     BatteryGroup(s, status)
     AutomationGroup()
     var history by remember { mutableStateOf(false) }
