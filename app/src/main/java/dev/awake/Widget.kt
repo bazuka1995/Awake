@@ -41,18 +41,26 @@ import androidx.glance.text.Text
 import androidx.glance.text.TextStyle
 import androidx.glance.unit.ColorProvider
 import androidx.compose.ui.unit.DpSize
+import kotlinx.coroutines.flow.combine
+import kotlinx.coroutines.flow.distinctUntilChanged
+import java.text.DateFormat
+import java.util.Date
 
 /** Home screen widget: what's keeping the screen on, with keep-on, Eye presence and rotation buttons. */
 class AwakeWidget : GlanceAppWidget() {
-    override val sizeMode = SizeMode.Responsive(setOf(DpSize(110.dp, 100.dp), DpSize(180.dp, 100.dp), DpSize(250.dp, 100.dp)))
+    // Short (buttons only) and tall (with the rotation and face lines); narrow ones drop the button labels.
+    override val sizeMode = SizeMode.Responsive(setOf(
+        DpSize(110.dp, 100.dp), DpSize(200.dp, 100.dp), DpSize(300.dp, 100.dp),
+        DpSize(110.dp, 170.dp), DpSize(200.dp, 170.dp), DpSize(300.dp, 170.dp),
+    ))
 
     override suspend fun provideGlance(context: Context, id: GlanceId) {
         SettingsStore.init(context)
+        // Only what the widget shows, so it redraws when that changes and not every second with the sensors.
+        val model = combine(SettingsStore.flow, StatusStore.flow, ::widgetModel).distinctUntilChanged()
         provideContent {
-            // Follow both live, so taps and status changes redraw it straight away.
-            val s by SettingsStore.flow.collectAsState()
-            val st by StatusStore.flow.collectAsState()
-            GlanceTheme { Content(s, st) }
+            val m by model.collectAsState(widgetModel(SettingsStore.value, StatusStore.flow.value))
+            GlanceTheme { Content(m) }
         }
     }
 
@@ -61,59 +69,120 @@ class AwakeWidget : GlanceAppWidget() {
     }
 }
 
+/** Everything the widget shows. */
+private data class WidgetModel(
+    val awake: Boolean,
+    val title: String,
+    val sub: String?,
+    val rotationLine: String?,
+    val faceLine: String?,
+    val keepOn: Boolean,
+    val eyes: Boolean,
+    val rotation: RotationMode,
+)
+
+private fun widgetModel(s: Settings, st: Status): WidgetModel {
+    val awake = st.running && st.awake
+    val usesFace = s.faceMode || st.rotationMode == RotationMode.FACE
+    // To the minute, so it doesn't change every second.
+    val lastSeen = st.faceSecondsAgo?.let {
+        DateFormat.getTimeInstance(DateFormat.SHORT).format(Date((System.currentTimeMillis() - it * 1000L) / 60_000 * 60_000))
+    }
+    val checking = when {
+        st.batteryGuardReason != null -> "paused (${st.batteryGuardReason.lowercase()})"
+        st.dark -> "paused, too dark"
+        st.nextLookSec != null -> "checking"
+        else -> "not needed right now"
+    }
+    return WidgetModel(
+        awake = awake,
+        title = when {
+            !st.running -> "All off"
+            st.warningSec != null -> "Sleeping in ${st.warningSec}s"
+            awake -> "Staying on"
+            else -> "Sleeps normally"
+        },
+        sub = if (awake && st.reasons.isNotEmpty()) st.reasons.joinToString(" · ") else null,
+        rotationLine = if (!st.running) null else when (st.rotationMode) {
+            RotationMode.SYSTEM -> "Rotation: Android's setting"
+            RotationMode.AUTO -> "Auto-rotate"
+            RotationMode.PORTRAIT -> "Portrait, locked"
+            RotationMode.FACE -> "${st.orientationLabel} · following your face"
+        }.let { line ->
+            line + when {
+                st.rotationMode == RotationMode.SYSTEM -> ""
+                st.appRuleActive && st.foregroundLabel != null -> " · ${st.foregroundLabel}"
+                st.unfolded && s.unfoldedRotation != null -> " · inner screen"
+                else -> ""
+            }
+        },
+        faceLine = if (!st.running || !usesFace) null
+            else (lastSeen?.let { "Saw you at $it" } ?: "Haven't seen you yet") + " · $checking",
+        keepOn = s.keepOn,
+        eyes = s.faceMode,
+        rotation = s.rotation,
+    )
+}
+
 class AwakeWidgetReceiver : GlanceAppWidgetReceiver() {
     override val glanceAppWidget: GlanceAppWidget = AwakeWidget()
 }
 
 @Composable
-private fun Content(s: Settings, st: Status) {
+private fun Content(m: WidgetModel) {
     val c = GlanceTheme.colors
-    val awake = st.running && st.awake
-    val wide = LocalSize.current.width >= 200.dp
+    val size = LocalSize.current
+    val wide = size.width >= 200.dp
+    // Tall enough for the extra lines; resized smaller, they go and only the status and buttons stay.
+    val tall = size.height >= 170.dp
+    val fg = if (m.awake) c.onPrimaryContainer else c.onSurface
+    val fgDim = if (m.awake) c.onPrimaryContainer else c.onSurfaceVariant
     // A margin around the card, so it doesn't touch the widgets next to it.
     Box(GlanceModifier.fillMaxSize().padding(8.dp)) {
-    Column(
-        GlanceModifier.fillMaxSize().cornerRadius(24.dp)
-            .background(if (awake) c.primaryContainer else c.widgetBackground)
-            .padding(12.dp)
-            .clickable(actionStartActivity<MainActivity>()),
-    ) {
-        Row(verticalAlignment = Alignment.CenterVertically, modifier = GlanceModifier.fillMaxWidth()) {
-            Image(ImageProvider(if (awake) R.drawable.ic_awake else R.drawable.ic_sleep), null,
-                GlanceModifier.size(24.dp), colorFilter = ColorFilter.tint(if (awake) c.onPrimaryContainer else c.onSurfaceVariant))
-            Spacer(GlanceModifier.width(8.dp))
-            Column {
-                Text(
-                    when {
-                        !st.running -> "All off"
-                        st.warningSec != null -> "Sleeping in ${st.warningSec}s"
-                        awake -> "Staying on"
-                        else -> "Sleeps normally"
-                    },
-                    style = TextStyle(color = if (awake) c.onPrimaryContainer else c.onSurface, fontSize = 16.sp, fontWeight = FontWeight.Medium),
-                    maxLines = 1,
-                )
-                val sub = when {
-                    awake -> st.reasons.joinToString(" · ")
-                    st.running && st.orientationLabel != "System" -> "Rotation: ${st.orientationLabel}"
-                    else -> null
+        Column(
+            GlanceModifier.fillMaxSize().cornerRadius(24.dp)
+                .background(if (m.awake) c.primaryContainer else c.widgetBackground)
+                .padding(12.dp)
+                .clickable(actionStartActivity<MainActivity>()),
+        ) {
+            Row(verticalAlignment = Alignment.CenterVertically, modifier = GlanceModifier.fillMaxWidth()) {
+                Image(ImageProvider(if (m.awake) R.drawable.ic_awake else R.drawable.ic_sleep), null,
+                    GlanceModifier.size(24.dp), colorFilter = ColorFilter.tint(fgDim))
+                Spacer(GlanceModifier.width(8.dp))
+                Column {
+                    Text(m.title, maxLines = 1,
+                        style = TextStyle(color = fg, fontSize = 16.sp, fontWeight = FontWeight.Medium))
+                    val sub = m.sub ?: m.rotationLine.takeIf { !tall }
+                    if (sub != null) Text(sub, maxLines = 1, style = TextStyle(color = fgDim, fontSize = 12.sp))
                 }
-                if (sub != null) Text(sub, maxLines = 1,
-                    style = TextStyle(color = if (awake) c.onPrimaryContainer else c.onSurfaceVariant, fontSize = 12.sp))
+            }
+            if (tall) {
+                Spacer(GlanceModifier.height(10.dp))
+                m.rotationLine?.let { InfoLine(R.drawable.ic_rotate, it, fgDim) }
+                m.faceLine?.let { Spacer(GlanceModifier.height(4.dp)); InfoLine(R.drawable.ic_face, it, fgDim) }
+            }
+            Spacer(GlanceModifier.defaultWeight())
+            Row(GlanceModifier.fillMaxWidth()) {
+                WidgetButton(R.drawable.ic_bulb, if (wide) "Keep on" else null, m.keepOn, actionRunCallback<ToggleKeepOn>(), GlanceModifier.defaultWeight())
+                Spacer(GlanceModifier.width(6.dp))
+                WidgetButton(R.drawable.ic_face, if (wide) "Eyes" else null, m.eyes, actionRunCallback<ToggleEyes>(), GlanceModifier.defaultWeight())
+                Spacer(GlanceModifier.width(6.dp))
+                WidgetButton(R.drawable.ic_rotate, if (wide) when (m.rotation) { RotationMode.SYSTEM -> "System"; RotationMode.AUTO -> "Auto"; RotationMode.PORTRAIT -> "Portrait"; RotationMode.FACE -> "Face" } else null,
+                    m.rotation != RotationMode.SYSTEM, actionRunCallback<CycleRotation>(), GlanceModifier.defaultWeight())
             }
         }
-        Spacer(GlanceModifier.defaultWeight())
-        Row(GlanceModifier.fillMaxWidth()) {
-            WidgetButton(R.drawable.ic_bulb, if (wide) "Keep on" else null, s.keepOn, actionRunCallback<ToggleKeepOn>(), GlanceModifier.defaultWeight())
-            Spacer(GlanceModifier.width(6.dp))
-            WidgetButton(R.drawable.ic_face, if (wide) "Eyes" else null, s.faceMode, actionRunCallback<ToggleEyes>(), GlanceModifier.defaultWeight())
-            Spacer(GlanceModifier.width(6.dp))
-            WidgetButton(R.drawable.ic_rotate, if (wide) when (s.rotation) { RotationMode.SYSTEM -> "System"; RotationMode.AUTO -> "Auto"; RotationMode.PORTRAIT -> "Portrait"; RotationMode.FACE -> "Face" } else null,
-                s.rotation != RotationMode.SYSTEM, actionRunCallback<CycleRotation>(), GlanceModifier.defaultWeight())
-        }
-    }
     }
 }
+
+@Composable
+private fun InfoLine(icon: Int, text: String, color: ColorProvider) {
+    Row(verticalAlignment = Alignment.CenterVertically, modifier = GlanceModifier.fillMaxWidth().padding(start = 2.dp)) {
+        Image(ImageProvider(icon), null, GlanceModifier.size(16.dp), colorFilter = ColorFilter.tint(color))
+        Spacer(GlanceModifier.width(8.dp))
+        Text(text, maxLines = 1, style = TextStyle(color = color, fontSize = 13.sp))
+    }
+}
+
 
 @Composable
 private fun WidgetButton(icon: Int, label: String?, on: Boolean, action: androidx.glance.action.Action, modifier: GlanceModifier) {
