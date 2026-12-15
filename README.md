@@ -44,6 +44,8 @@ All the rules work together: the screen stays on if any one of them says so.
 
 Send a broadcast with action `dev.awake.COMMAND` and package `dev.awake` (Android only delivers it when the package is set: in MacroDroid "Send intent" or Tasker "Send Intent", target Broadcast, package dev.awake), with any of these extras:
 
+- `token`: required. Your token is in Settings → Automation (Copy token). Commands without it are ignored and noted in the history, so other apps can't control Awake.
+
 | Extra | Values |
 |---|---|
 | `keep_on` | `true`, `false` or `toggle` |
@@ -52,7 +54,7 @@ Send a broadcast with action `dev.awake.COMMAND` and package `dev.awake` (Androi
 | `eyes`, `hand`, `angle`, `asleep`, `charging`, `schedules`, `app_rules` | `true`, `false` or `toggle` |
 | `all_off` | anything |
 
-Awake broadcasts `dev.awake.STATE` whenever what keeps the screen on changes. Its extras are `awake` (true or false), `reasons`, `rotation` and `app`.
+With "Status broadcasts" on (Settings → Automation, off by default because any app could receive it), Awake broadcasts `dev.awake.STATE` whenever what keeps the screen on changes. Its extras are `awake` (true or false), `reasons`, `rotation` and `app`.
 
 ## How it works
 

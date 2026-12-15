@@ -673,7 +673,8 @@ class AwakeService : LifecycleService() {
         val stateKey = listOf(reasons.isNotEmpty(), reasons, rotationMode, pkg)
         if (stateKey != lastStateKey) {
             lastStateKey = stateKey
-            sendBroadcast(Intent(CommandReceiver.STATE)
+            // Only if you turned it on: any app can receive it, and it says which app is open.
+            if (base.stateBroadcast) sendBroadcast(Intent(CommandReceiver.STATE)
                 .putExtra("awake", reasons.isNotEmpty())
                 .putExtra("reasons", reasons.joinToString(", "))
                 .putExtra("rotation", rotationMode.name.lowercase())

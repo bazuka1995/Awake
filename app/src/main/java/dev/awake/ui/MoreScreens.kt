@@ -475,18 +475,19 @@ private const val AutomationHelp = """Send an intent, target Broadcast, with act
 dev.awake.COMMAND
 and package
 dev.awake
-(Android only delivers it when the package is set) and any of these extras:
+(Android only delivers it when the package is set) and these extras:
 
+token: your token (below). Commands without it are ignored, so other apps can't control Awake.
 keep_on: true, false or toggle
 timer: minutes, used with keep_on
 rotation: system, auto, portrait or face
 eyes, hand, angle, asleep, charging, schedules, app_rules: true, false or toggle
 all_off: anything
 
-Awake broadcasts dev.awake.STATE when what keeps the screen on changes, with extras awake (true or false), reasons, rotation and app. Use it as an "Intent received" trigger."""
+With "Status broadcasts" on, Awake broadcasts dev.awake.STATE when what keeps the screen on changes, with extras awake (true or false), reasons, rotation and app. Use it as an "Intent received" trigger. Off by default: any app could receive it."""
 
 @Composable
-fun AutomationGroup() {
+fun AutomationGroup(s: Settings) {
     var open by remember { mutableStateOf(false) }
     val clipboard = androidx.compose.ui.platform.LocalClipboardManager.current
     SettingsGroup("Automation", listOf {
@@ -498,6 +499,15 @@ fun AutomationGroup() {
             modifier = Modifier.padding(horizontal = 16.dp).padding(top = 2.dp).fillMaxWidth()) {
             Column(Modifier.padding(16.dp)) {
                 Text(AutomationHelp, style = MaterialTheme.typography.bodyMedium)
+                Text("Your token: ${s.automationToken}", style = MaterialTheme.typography.titleMedium, modifier = Modifier.padding(top = 12.dp))
+                Row(Modifier.padding(top = 8.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    FilledTonalButton({ clipboard.setText(androidx.compose.ui.text.AnnotatedString(s.automationToken)) }) { Text("Copy token") }
+                    OutlinedButton({ SettingsStore.update { it.copy(automationToken = dev.awake.newToken()) } }) { Text("New token") }
+                }
+                Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.padding(top = 8.dp)) {
+                    Text("Status broadcasts", style = MaterialTheme.typography.bodyLarge, modifier = Modifier.weight(1f))
+                    Switch(s.stateBroadcast, { v -> SettingsStore.update { it.copy(stateBroadcast = v) } })
+                }
                 Row(Modifier.padding(top = 8.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                     FilledTonalButton({ clipboard.setText(androidx.compose.ui.text.AnnotatedString("dev.awake.COMMAND")) }) { Text("Copy action") }
                     OutlinedButton({ clipboard.setText(androidx.compose.ui.text.AnnotatedString("dev.awake.STATE")) }) { Text("Copy state action") }

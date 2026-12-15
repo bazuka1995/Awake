@@ -658,7 +658,7 @@ fun AppSettingsScreen(s: Settings, status: Status, perms: Perms) = Page("Setting
         },
     ))
     BatteryGroup(s, status)
-    AutomationGroup()
+    AutomationGroup(s)
     var history by remember { mutableStateOf(false) }
     if (history) HistorySheet { history = false }
     SettingsGroup("History", listOf {

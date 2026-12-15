@@ -42,6 +42,11 @@ class CommandReceiver : BroadcastReceiver() {
         SettingsStore.init(context)
         EventLog.init(context)
         val x = intent.extras ?: return
+        // Only your own macros know the token: anything else is ignored (and noted in the history).
+        if (x.getString("token") != SettingsStore.value.automationToken) {
+            EventLog.add(LogKind.WARN, "Ignored an automation command without the right token")
+            return
+        }
 
         fun flag(key: String, current: Boolean): Boolean? {
             if (!x.containsKey(key)) return null

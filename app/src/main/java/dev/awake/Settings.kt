@@ -68,6 +68,10 @@ data class Settings(
     val faceBeatsGravity: Boolean = true,
     /** Proximity covered in the dark: in a pocket or bag (or the sensor is covered), so nothing automatic keeps it on. */
     val pocketDetection: Boolean = true,
+    /** Automation commands are only obeyed with this token (any app can send a broadcast). Made once, on first start. */
+    val automationToken: String = "",
+    /** Broadcast dev.awake.STATE (what keeps the screen on, the app in front). Off: other apps can't listen in. */
+    val stateBroadcast: Boolean = false,
 
     /** Per-app rules, by package name. */
     val appRules: Map<String, AppRule> = emptyMap(),
@@ -187,6 +191,8 @@ object SettingsStore {
             rotationConfirmLooks = sp.getInt("rotationConfirmLooks", d.rotationConfirmLooks),
             faceBeatsGravity = sp.getBoolean("faceBeatsGravity", d.faceBeatsGravity),
             pocketDetection = sp.getBoolean("pocketDetection", d.pocketDetection),
+            automationToken = sp.getString("automationToken", null) ?: newToken().also { sp.edit().putString("automationToken", it).apply() },
+            stateBroadcast = sp.getBoolean("stateBroadcast", d.stateBroadcast),
             appRules = decodeRules(sp.getString("appRules", null)),
             presets = decodePresets(sp.getString("presets", null)),
             appRulesOn = sp.getBoolean("appRulesOn", d.appRulesOn),
@@ -242,6 +248,8 @@ object SettingsStore {
             .putInt("rotationConfirmLooks", s.rotationConfirmLooks)
             .putBoolean("faceBeatsGravity", s.faceBeatsGravity)
             .putBoolean("pocketDetection", s.pocketDetection)
+            .putString("automationToken", s.automationToken)
+            .putBoolean("stateBroadcast", s.stateBroadcast)
             .putString("appRules", encodeRules(s.appRules))
             .putString("presets", encodePresets(s.presets))
             .putBoolean("appRulesOn", s.appRulesOn)
@@ -412,4 +420,11 @@ class AwakeApp : android.app.Application() {
         SettingsStore.init(this)
         EventLog.init(this)
     }
+}
+
+/** A random token for automation commands: 10 letters and digits, easy to type into a macro. */
+fun newToken(): String {
+    val chars = "abcdefghjkmnpqrstuvwxyz23456789"
+    val rnd = java.security.SecureRandom()
+    return (1..10).map { chars[rnd.nextInt(chars.length)] }.joinToString("")
 }
