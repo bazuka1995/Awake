@@ -24,7 +24,8 @@ class ScreenController(private val context: Context) {
     private var params: WindowManager.LayoutParams? = null
     private var wakeLock: PowerManager.WakeLock? = null
 
-    val canOverlay get() = SysSettings.canDrawOverlays(context)
+    private val overlayAllowed = Cached(5_000) { SysSettings.canDrawOverlays(context) }
+    val canOverlay get() = overlayAllowed.get()
 
     /** [watchTouches]: keep the invisible window even when it isn't needed for anything else, to notice touches. */
     fun apply(keepOn: Boolean, orientation: Int, watchTouches: Boolean = false) {
@@ -67,7 +68,8 @@ class ScreenController(private val context: Context) {
 
     private val saved = context.getSharedPreferences("awake_rotation", Context.MODE_PRIVATE)
 
-    val canWriteSettings get() = SysSettings.System.canWrite(context)
+    private val writeAllowed = Cached(5_000) { SysSettings.System.canWrite(context) }
+    val canWriteSettings get() = writeAllowed.get()
 
     companion object {
         /** Pass to [lockRotation] to turn Android's auto-rotate on. */
@@ -236,5 +238,19 @@ class ScreenController(private val context: Context) {
     private fun releaseWakeLock() {
         wakeLock?.let { if (it.isHeld) it.release() }
         wakeLock = null
+    }
+}
+
+/** A value that costs a call into the system to read (a permission, say): read at most every [ttlMs]. */
+internal class Cached<T>(private val ttlMs: Long, private val read: () -> T) {
+    private var at = 0L
+    private var has = false
+    private var value: T? = null
+
+    @Suppress("UNCHECKED_CAST")
+    fun get(): T {
+        val now = android.os.SystemClock.elapsedRealtime()
+        if (!has || now - at >= ttlMs) { value = read(); at = now; has = true }
+        return value as T
     }
 }

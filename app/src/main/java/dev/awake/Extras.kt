@@ -190,15 +190,31 @@ object EventLog {
         }.getOrDefault(emptyList())
     }
 
+    // Saving the whole list is the costly part, so entries are saved in batches: 10 s after the last one, off the
+    // main thread (and right away when the service stops).
+    private val saver = android.os.Handler(android.os.Looper.getMainLooper())
+    private val saveSoon = Runnable { val list = entries.value; kotlin.concurrent.thread(name = "awake-log") { write(list) } }
+
     fun add(kind: LogKind, text: String) {
-        val list = (listOf(LogEntry(System.currentTimeMillis(), kind, text)) + entries.value).take(MAX)
-        entries.value = list
+        entries.value = (listOf(LogEntry(System.currentTimeMillis(), kind, text)) + entries.value).take(MAX)
+        saver.removeCallbacks(saveSoon)
+        saver.postDelayed(saveSoon, 10_000)
+    }
+
+    /** Save now (the service is stopping). */
+    fun flush() {
+        saver.removeCallbacks(saveSoon)
+        write(entries.value)
+    }
+
+    @Synchronized private fun write(list: List<LogEntry>) {
         val a = JSONArray()
         list.forEach { a.put(JSONObject().put("t", it.at).put("k", it.kind.name).put("x", it.text)) }
         context?.getSharedPreferences("awake_log", Context.MODE_PRIVATE)?.edit()?.putString("log", a.toString())?.apply()
     }
 
     fun clear() {
+        saver.removeCallbacks(saveSoon)
         entries.value = emptyList()
         context?.getSharedPreferences("awake_log", Context.MODE_PRIVATE)?.edit()?.clear()?.apply()
     }

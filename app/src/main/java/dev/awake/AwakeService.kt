@@ -61,10 +61,11 @@ class AwakeService : LifecycleService() {
         private const val TURN_WINDOW_MS = 20_000L
         /** Heat protection: battery temperatures (°C) for warm, hot and very hot. */
         private val HEAT_C = floatArrayOf(40f, 43f, 46f)
+        private val EYES_CLOSED_SECONDS = Regex("""Eyes closed \d+s""")
         private val HEAT_WORDS = listOf("normal", "warm", "hot", "very hot")
 
         /** Starts the service if something needs it; it stops itself when nothing does. */
-        fun sync(context: Context) {
+        fun sync(context: Context, refreshTiles: Boolean = true) {
             if (SettingsStore.value.needsService) {
                 try {
                     ContextCompat.startForegroundService(context, Intent(context, AwakeService::class.java))
@@ -72,7 +73,7 @@ class AwakeService : LifecycleService() {
                     // Android 12+ refuses to start it from the background; the app or tile will start it next time.
                 }
             }
-            Tiles.refreshAll(context)
+            if (refreshTiles) Tiles.refreshAll(context)
         }
     }
 
@@ -174,6 +175,8 @@ class AwakeService : LifecycleService() {
                     keyguardLocked = getSystemService(android.app.KeyguardManager::class.java).isKeyguardLocked
                     if (!screenOn) EventLog.add(LogKind.INFO, "Screen turned on")
                     screenOn = true; lastLookAt = 0; lastTouchAt = SystemClock.elapsedRealtime()
+                    // Back to a tick a second right away (the screen-off tick may be up to 15 s away).
+                    handler.removeCallbacks(tick); handler.post(tick)
                 }
                 Intent.ACTION_BATTERY_CHANGED -> {
                     val plugged = i.getIntExtra(BatteryManager.EXTRA_PLUGGED, 0) != 0
@@ -260,6 +263,7 @@ class AwakeService : LifecycleService() {
 
     override fun onDestroy() {
         handler.removeCallbacksAndMessages(null)
+        EventLog.flush()
         runCatching { unregisterReceiver(receiver) }
         contentResolver.unregisterContentObserver(timeoutObserver)
         if (Build.VERSION.SDK_INT >= 29) runCatching { getSystemService(PowerManager::class.java).removeThermalStatusListener(thermalListener) }
@@ -408,8 +412,10 @@ class AwakeService : LifecycleService() {
         }
     }
 
-    private val hasCameraPermission
-        get() = ContextCompat.checkSelfPermission(this, Manifest.permission.CAMERA) == PackageManager.PERMISSION_GRANTED
+    private val cameraAllowed = Cached(5_000) {
+        ContextCompat.checkSelfPermission(this, Manifest.permission.CAMERA) == PackageManager.PERMISSION_GRANTED
+    }
+    private val hasCameraPermission get() = cameraAllowed.get()
 
     /** (Re)enters the foreground, including the camera type only when the camera is needed and allowed. */
     private fun goForeground() {
@@ -548,11 +554,15 @@ class AwakeService : LifecycleService() {
         }
 
         // Sensors only while the screen is on.
+        // Falling asleep only watches while something plays (or a schedule ends at sleep).
+        val mediaPlaying = s.asleepMode && screenOn && getSystemService(AudioManager::class.java).isMusicActive
+        val asleepWatch = s.asleepMode && screenOn && (mediaPlaying || activeSchedules.any { it.end.kind == TriggerKind.ASLEEP })
         val watchMotion = overarching == null && (s.tiltMode || s.heldMode || (s.faceMode && s.darkFallback))
         val useFace = (s.faceMode && overarching == null) || rotationMode == RotationMode.FACE
         // The light sensor rides along with the motion sensors; face features want it to skip pointless dark looks.
-        // Also while controlling rotation, so the Rotate tab can say which way the phone is turned.
-        if (screenOn && (watchMotion || useFace || s.asleepMode || rotationMode != RotationMode.SYSTEM)) tilt.start() else tilt.stop()
+        // Auto and Portrait need no sensors: only while Awake is open, so the Rotate tab can say which way it's turned.
+        if (screenOn && (watchMotion || useFace || asleepWatch || (MainActivity.visible && rotationMode != RotationMode.SYSTEM)))
+            tilt.start() else tilt.stop()
         tilt.threshold = s.motionThreshold
 
         val t = tilt.tilt
@@ -574,7 +584,7 @@ class AwakeService : LifecycleService() {
 
         // Pocket or bag (or the sensor and camera covered): the proximity sensor is covered and it's dark. Then nothing
         // automatic keeps the screen on and the camera isn't used; only Caffeinate, a schedule or an app rule still do.
-        val pocketNow = s.pocketDetection && screenOn && tilt.proximityNear && (lux == null || lux < POCKET_LUX) &&
+        val pocketNow = s.pocketDetection && screenOn && tilt.proximityNear && lux != null && lux < POCKET_LUX && !faceRecent &&
             now - lastTouchAt > 3_000 // touching it means you're using it, whatever the sensor says
         if (!pocketNow) pocketSince = 0 else if (pocketSince == 0L) pocketSince = now
         val pocketed = pocketSince > 0 && now - pocketSince >= 2_000
@@ -597,11 +607,9 @@ class AwakeService : LifecycleService() {
             dark && s.darkFallback && t != null && !resting -> others + "Dark, in hand"
             else -> others
         }
-            .let { if (overarching == null && now < lookedUntil && "Looking" !in it) it + "You looked" else it }
+            .let { if (overarching == null && !pocketed && now < lookedUntil && "Looking" !in it) it + "You looked" else it }
 
         // Falling asleep: eyes shut long enough while something plays = pause it and let the screen sleep.
-        val mediaPlaying = s.asleepMode && screenOn && getSystemService(AudioManager::class.java).isMusicActive
-        val asleepWatch = s.asleepMode && screenOn && (mediaPlaying || activeSchedules.any { it.end.kind == TriggerKind.ASLEEP })
         inHand = t != null && !resting
         if (!asleepWatch) { eyesClosedSince = 0; closedStreak = 0 }
         val closedSec = if (eyesClosedSince > 0) ((now - eyesClosedSince) / 1000).toInt() else 0
@@ -698,11 +706,15 @@ class AwakeService : LifecycleService() {
             else -> maxOf(s.faceIntervalSec, minOf(MAX_ROTATION_LOOK_SEC, s.faceIntervalSec shl minOf(steadyLooks, 4)))
         }.let { if (heatLevel == 1) it * 2 else it } // warm: half as many checks
         val looking = lookForAwake || lookForRotation || lookForAsleep
-        if (screenOn && cameraOk && !luxDark && looking && !face.isLooking && now - lastLookAt >= interval * 1000L) {
+        // Just seen you: that sighting already keeps the screen on for the grace time, so the next look only needs to
+        // land shortly before it runs out (the camera is the costliest thing Awake does).
+        val onlyForPresence = lookForAwake && !warning && !lookForAsleep && pendingHead == null
+        val dueAt = maxOf(lastLookAt + interval * 1000L, if (onlyForPresence && faceRecent) lastFaceAt + graceMs - 4_000 else 0L)
+        if (screenOn && cameraOk && !luxDark && looking && !face.isLooking && now >= dueAt) {
             lastLookAt = now
             lookStartedAt = now
             recentLooks.addLast(now)
-            face.look()
+            face.look(eyes = s.requireEyesOpen || lookForAsleep)
         }
 
         // Follow face: the last direction seen. When the camera can't tell (no face, too dark), keep it: only fall back to
@@ -777,7 +789,7 @@ class AwakeService : LifecycleService() {
             cameraBrightness = lastBrightness,
             cameraActive = face.isLooking,
             nextLookSec = if (screenOn && cameraOk && !luxDark && looking)
-                ((interval * 1000L - (now - lastLookAt)) / 1000).toInt().coerceAtLeast(0) else null,
+                ((dueAt - now) / 1000).toInt().coerceAtLeast(0) else null,
             proximityNear = tilt.proximityNear,
             phoneUpAngle = edge?.times(90),
             phoneFlat = t != null && t !in 35..145,
@@ -819,9 +831,12 @@ class AwakeService : LifecycleService() {
         )
         StatusStore.flow.value = status
         // Home screen widget: redraw when what it shows changes.
-        val widgetKey = listOf(status.running, status.awake, status.reasons, status.warningSec, status.orientationLabel, base.keepOn, base.faceMode,
-            base.rotation, status.heat, status.dark, status.batteryGuardReason, status.nextLookSec != null)
-        if (widgetKey != lastWidgetKey) {
+        // Only while the screen is on (nobody sees it otherwise; the first tick after it turns on catches up), and
+        // without anything that changes every second or with every touch.
+        val widgetKey = listOf(status.running, status.awake, status.reasons.filter { it != "Touching" && it != "Looking" },
+            status.warningSec != null, status.orientationLabel, base.keepOn, base.faceMode, base.rotation, status.heat, status.dark,
+            status.batteryGuardReason)
+        if (screenOn && widgetKey != lastWidgetKey) {
             lastWidgetKey = widgetKey
             lifecycleScope.launch { AwakeWidget.refresh(this@AwakeService) }
         }
@@ -943,7 +958,7 @@ class AwakeService : LifecycleService() {
             }
             if (st.warningSec != null) add("Dimmed: touch the screen or look at it to keep it on")
             if (st.activeSchedules.isNotEmpty()) add("Schedule: ${st.activeSchedules.joinToString()}")
-            st.asleepText?.let { add("Falling asleep: " + it.replace(Regex("""Eyes closed \d+s"""), "Eyes closed")) }
+            st.asleepText?.let { add("Falling asleep: " + it.replace(EYES_CLOSED_SECONDS, "Eyes closed")) }
             st.batteryGuardReason?.let { add("Battery guard: camera paused ($it)") }
             st.heat?.let { add(it) }
             if (st.foregroundLabel != null) {

@@ -60,6 +60,7 @@ class TiltWatcher(context: Context) : SensorEventListener {
         primed = false
         accPrimed = false
         lastMotionAt = SystemClock.elapsedRealtime() // assume held when the screen comes on
+        bucketStart = 0; bucketAbove = 0; bucketTotal = 0
         // Gravity only gives the angle and which edge is down: 5 a second is plenty. Raw acceleration (no gravity
         // sensor) also stands in for the wobble, so it stays fast.
         if (gravity != null) sm.registerListener(this, gravity, SensorManager.SENSOR_DELAY_NORMAL)

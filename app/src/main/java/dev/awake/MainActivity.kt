@@ -50,6 +50,11 @@ import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import dev.awake.ui.*
 
 class MainActivity : ComponentActivity() {
+    companion object {
+        /** Awake is on screen: the service runs sensors that only feed what the tabs show. */
+        @Volatile var visible = false
+    }
+
     override fun onCreate(savedInstanceState: Bundle?) {
         enableEdgeToEdge()
         super.onCreate(savedInstanceState)
@@ -58,8 +63,14 @@ class MainActivity : ComponentActivity() {
 
     override fun onResume() {
         super.onResume()
+        visible = true
         // The app is in front: the service may now (re)start, with camera access if needed.
         AwakeService.sync(this)
+    }
+
+    override fun onPause() {
+        visible = false
+        super.onPause()
     }
 
     @Composable

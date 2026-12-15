@@ -52,13 +52,20 @@ class FaceWatcher(private val context: Context, private val onResult: (FaceResul
 
     private val main = Handler(Looper.getMainLooper())
     private val executor = Executors.newSingleThreadExecutor()
-    private val detector = FaceDetection.getClient(
+    // Two detectors: the eye-open classifier costs extra, so it only runs when something needs the eyes.
+    private fun detectorWith(eyes: Boolean) = FaceDetection.getClient(
         FaceDetectorOptions.Builder()
             .setPerformanceMode(FaceDetectorOptions.PERFORMANCE_MODE_FAST)
-            .setClassificationMode(FaceDetectorOptions.CLASSIFICATION_MODE_ALL) // eye-open probability
+            .setClassificationMode(if (eyes) FaceDetectorOptions.CLASSIFICATION_MODE_ALL else FaceDetectorOptions.CLASSIFICATION_MODE_NONE)
             .setMinFaceSize(0.15f)
             .build()
     )
+    private val eyeLazy = lazy { detectorWith(true) }
+    private val plainLazy = lazy { detectorWith(false) }
+    private val eyeDetector by eyeLazy
+    private val plainDetector by plainLazy
+    @Volatile private var needEyes = true
+    @Volatile private var darkFrames = 0
 
     private var provider: ProcessCameraProvider? = null
     private var bound = false
@@ -106,9 +113,11 @@ class FaceWatcher(private val context: Context, private val onResult: (FaceResul
     }
 
     /** Opens the camera for one look. Must be called on the main thread. */
-    fun look() {
+    fun look(eyes: Boolean = true) {
         if (!looking.compareAndSet(false, true)) return
+        needEyes = eyes
         frames = 0
+        darkFrames = 0
         brightest = 0
         bind {
             registry.currentState = Lifecycle.State.RESUMED // opens the camera
@@ -144,7 +153,8 @@ class FaceWatcher(private val context: Context, private val onResult: (FaceResul
         provider?.unbindAll()
         bound = false
         registry.currentState = Lifecycle.State.DESTROYED
-        detector.close()
+        if (eyeLazy.isInitialized()) eyeDetector.close()
+        if (plainLazy.isInitialized()) plainDetector.close()
         executor.shutdown()
     }
 
@@ -157,7 +167,14 @@ class FaceWatcher(private val context: Context, private val onResult: (FaceResul
             frames++
             // Skip the first couple of frames while auto-exposure settles.
             if (frames <= SKIP_FRAMES) return
-            brightest = maxOf(brightest, averageLuma(media))
+            val luma = averageLuma(media)
+            brightest = maxOf(brightest, luma)
+            // Black frames (dark room, covered camera): no face can be found, so don't run the detector, and stop early.
+            if (luma < DARK_LUMA) {
+                if (++darkFrames >= 2) finish(FaceResult(false, false, lastExtra, tooDark = true, brightness = brightest))
+                return
+            }
+            val detector = if (needEyes) eyeDetector else plainDetector
             val order = listOf(lastExtra) + listOf(0, 90, 270, 180).filter { it != lastExtra }
             for (extra in order) {
                 val image = InputImage.fromMediaImage(media, (base + extra) % 360)
@@ -213,7 +230,7 @@ class FaceWatcher(private val context: Context, private val onResult: (FaceResul
         private const val DARK_LUMA = 30
         private const val LOOK_TIMEOUT_MS = 3_000L
         private const val SKIP_FRAMES = 2
-        private const val MAX_FRAMES = 6
+        private const val MAX_FRAMES = 4
         private const val EYES_OPEN = 0.35f
         private const val SURE_ROLL = 28f
     }

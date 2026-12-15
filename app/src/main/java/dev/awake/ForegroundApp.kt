@@ -18,12 +18,14 @@ class ForegroundApp(private val context: Context) {
 
     var current: String? = null; private set
 
-    val permitted: Boolean
-        get() {
-            val ops = context.getSystemService(AppOpsManager::class.java)
-            return ops.unsafeCheckOpNoThrow(AppOpsManager.OPSTR_GET_USAGE_STATS, Process.myUid(), context.packageName) ==
-                AppOpsManager.MODE_ALLOWED
-        }
+    private val allowed = Cached(5_000) {
+        val ops = context.getSystemService(AppOpsManager::class.java)
+        val mode = if (android.os.Build.VERSION.SDK_INT >= 29)
+            ops.unsafeCheckOpNoThrow(AppOpsManager.OPSTR_GET_USAGE_STATS, Process.myUid(), context.packageName)
+        else @Suppress("DEPRECATION") ops.checkOpNoThrow(AppOpsManager.OPSTR_GET_USAGE_STATS, Process.myUid(), context.packageName)
+        mode == AppOpsManager.MODE_ALLOWED
+    }
+    val permitted: Boolean get() = allowed.get()
 
     fun poll(): String? {
         if (!permitted) { current = null; return null }
