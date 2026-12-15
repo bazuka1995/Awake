@@ -762,8 +762,6 @@ class AwakeService : LifecycleService() {
             Intent(this, AwakeService::class.java).setAction(a), PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT)
         val open = PendingIntent.getActivity(this, 0, Intent(this, MainActivity::class.java),
             PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT)
-        val rotation = StatusStore.flow.value.rotationMode
-        val nextRotation = RotationMode.entries[(rotation.ordinal + 1) % RotationMode.entries.size]
         val b = NotificationCompat.Builder(this, channelFor(s, n.awake))
             .setSmallIcon(if (s.notifStateIcon && !n.awake) R.drawable.ic_sleep else R.drawable.ic_awake)
             .setContentTitle(n.title)
@@ -781,10 +779,11 @@ class AwakeService : LifecycleService() {
         if (s.notifLiveUpdate && n.chip != null) {
             b.setRequestPromotedOngoing(true).setShortCriticalText(n.chip)
         }
-        if (s.notifDetails && n.details.isNotEmpty()) b.setStyle(NotificationCompat.BigTextStyle().bigText(n.details))
+        // Android always shows Live Updates expanded, so keep them compact: no long details then.
+        if (s.notifDetails && n.details.isNotEmpty() && !(s.notifLiveUpdate && n.chip != null)) b.setStyle(NotificationCompat.BigTextStyle().bigText(n.details))
         if (s.notifButtons) {
-            b.addAction(0, if (s.keepOn) "Stop keeping on" else "Keep on", action(ACTION_KEEP, 1))
-                .addAction(0, "Rotate: ${nextRotation.label}", action(ACTION_ROTATE, 2))
+            b.addAction(0, if (s.keepOn) "Let sleep" else "Keep on", action(ACTION_KEEP, 1))
+                .addAction(0, "Rotate", action(ACTION_ROTATE, 2))
                 .addAction(0, "All off", action(ACTION_OFF, 3))
         }
         return b

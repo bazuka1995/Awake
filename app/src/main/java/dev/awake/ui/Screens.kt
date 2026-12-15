@@ -618,7 +618,7 @@ fun AppSettingsScreen(s: Settings, status: Status, perms: Perms) = Page("Setting
         {
             SwitchRow("Show as a Live Update", "Android 16+: a chip in the status bar with what is keeping the screen on " +
                 "(\"Looking\", \"12:30\", \"Dim 3s\"). Island-style apps that show Live Updates pick it up too. " +
-                "If it doesn't appear, allow \"Live updates\" for Awake in Android settings.",
+                "Android always shows Live Updates expanded, so it's kept short while it is one. Not shown while you're in Awake itself.",
                 s.notifLiveUpdate, { v -> SettingsStore.update { it.copy(notifLiveUpdate = v) } }, Icons.Rounded.Bolt)
         },
         {
