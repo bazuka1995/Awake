@@ -209,7 +209,10 @@ class FaceWatcher(private val context: Context, private val onResult: (FaceResul
                 val eyesOpen = eyes.isEmpty() || eyes.max() > EYES_OPEN
                 // The camera sees you mirrored, so a face that needed turning by `extra`
                 // clockwise in the camera image has its head pointing `extra` clockwise on the screen.
-                Log.d(TAG, "face at +$extra° (camera $base°), eyes open $eyesOpen, roll ${face.headEulerAngleZ.toInt()}°, brightness $brightest")
+                val sizePct = face.boundingBox.width() * 100 / maxOf(1, image.width)
+                Log.d(TAG, "face at +$extra° (camera $base°), size $sizePct%, eyes open $eyesOpen " +
+                    "(${eyes.joinToString("/") { "%.2f".format(it) }}), roll ${face.headEulerAngleZ.toInt()}°, " +
+                    "pitch ${face.headEulerAngleX.toInt()}°, yaw ${face.headEulerAngleY.toInt()}°, brightness $brightest")
                 // The detector also finds faces tilted up to ~45°, so a head halfway between two directions can match
                 // either. Its own tilt estimate says how far off it is; past [SURE_ROLL] the direction is a guess.
                 val sure = abs(face.headEulerAngleZ) < SURE_ROLL
