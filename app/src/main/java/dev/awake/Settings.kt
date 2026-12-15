@@ -173,7 +173,7 @@ object SettingsStore {
             motionSensitivity = sp.getInt("motionSensitivity", d.motionSensitivity),
             faceMode = sp.getBoolean("faceMode", d.faceMode),
             requireEyesOpen = sp.getBoolean("requireEyesOpen", d.requireEyesOpen),
-            faceIntervalSec = sp.getInt("faceIntervalSec", d.faceIntervalSec),
+            faceIntervalSec = sp.getInt("faceIntervalSec", d.faceIntervalSec).let { v -> Settings.FACE_INTERVALS.minBy { kotlin.math.abs(it - v) } },
             faceGraceSec = sp.getInt("faceGraceSec", d.faceGraceSec),
             darkFallback = sp.getBoolean("darkFallback", d.darkFallback),
             rotation = rotationOf(sp.getString("rotation", null)) ?: d.rotation,
@@ -381,6 +381,7 @@ data class Status(
     val asleepText: String? = null,
     val unfolded: Boolean = false,
     val activeSchedules: List<String> = emptyList(),
+    val activeScheduleIds: Set<String> = emptySet(),
     /** Why camera checks are paused by the battery guard, or null. */
     val batteryGuardReason: String? = null,
     /** Heat protection, when it is doing something. */

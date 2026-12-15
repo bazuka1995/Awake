@@ -736,6 +736,7 @@ class AwakeService : LifecycleService() {
             },
             unfolded = isUnfolded,
             activeSchedules = activeSchedules.map { it.name },
+            activeScheduleIds = ids,
             batteryGuardReason = guard,
             heat = when (heatLevel) {
                 0 -> null
@@ -910,7 +911,8 @@ class AwakeService : LifecycleService() {
         val n = NotifContent(title, short, lines.joinToString("\n"), st.awake)
         // Rebuild only when something shown changes (text, look settings, or the buttons' labels).
         val key = listOf(n, s.notifIcon, s.notifStateIcon, s.notifDetails, s.notifButtons,
-            s.notifOnLockScreen, s.notifLiveUpdate, base.keepOn, base.timerEndsAt)
+            s.notifOnLockScreen, s.notifLiveUpdate, base.keepOn, base.timerEndsAt,
+            getSystemService(android.app.KeyguardManager::class.java).isKeyguardLocked)
         if (key == lastNotifKey) return
         lastNotifKey = key
         lastNotif = n
@@ -921,8 +923,12 @@ class AwakeService : LifecycleService() {
 
     private fun buildNotification(n: NotifContent): Notification {
         val s = SettingsStore.value
-        // Buttons go through an invisible activity: that's what makes Android close the shade after the tap.
-        fun action(a: String, code: Int) = PendingIntent.getActivity(this, code,
+        // Buttons go through an invisible activity: that's what makes Android close the shade after the tap. On the lock
+        // screen an activity would ask you to unlock first, so there they go straight to the service.
+        val locked = getSystemService(android.app.KeyguardManager::class.java).isKeyguardLocked
+        fun action(a: String, code: Int) = if (locked) PendingIntent.getService(this, code,
+            Intent(this, AwakeService::class.java).setAction(a), PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT)
+        else PendingIntent.getActivity(this, code,
             Intent(this, NotifActionActivity::class.java).setAction(a)
                 .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_NO_ANIMATION or Intent.FLAG_ACTIVITY_EXCLUDE_FROM_RECENTS),
             PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT)

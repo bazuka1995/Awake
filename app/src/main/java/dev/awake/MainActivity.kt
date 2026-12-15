@@ -68,7 +68,8 @@ class MainActivity : ComponentActivity() {
         val status by StatusStore.flow.collectAsStateWithLifecycle()
         // Swipe left and right between tabs; the pill follows, and tapping the pill scrolls there.
         val pager = rememberPagerState { Tab.entries.size }
-        val tab = Tab.entries[pager.targetPage]
+        // The pill highlights the page mostly on screen; the "show the pill again" reset waits until a swipe settles.
+        val tab = Tab.entries[pager.currentPage]
         val scope = rememberCoroutineScope()
 
         // Re-check permissions whenever we come back from a system settings page.
@@ -127,7 +128,7 @@ class MainActivity : ComponentActivity() {
         // The floating pill hides while you scroll down, and comes back when you scroll up,
         // reach the bottom of the page, or change tab.
         val pillShown = remember { mutableStateOf(true) }
-        LaunchedEffect(tab) { pillShown.value = true }
+        LaunchedEffect(pager.settledPage) { pillShown.value = true }
         val pillScroll = remember {
             object : NestedScrollConnection {
                 override fun onPostScroll(consumed: Offset, available: Offset, source: NestedScrollSource): Offset {
@@ -143,7 +144,7 @@ class MainActivity : ComponentActivity() {
             Modifier.fillMaxSize().background(MaterialTheme.colorScheme.surfaceContainer).nestedScroll(pillScroll)
         ) {
             val effects = MaterialTheme.motionScheme.defaultEffectsSpec<Float>()
-            HorizontalPager(state = pager, beyondViewportPageCount = 1, key = { it }) { page ->
+            HorizontalPager(state = pager, beyondViewportPageCount = 1) { page ->
                 CompositionLocalProvider(LocalPillShown provides pillShown) {
                     when (Tab.entries[page]) {
                         Tab.Eyes -> EyesScreen(settings, status, perms)

@@ -230,45 +230,11 @@ internal fun daysText(days: Set<Int>) = when {
     else -> listOf("Sun", "Mon", "Tue", "Wed", "Thu", "Fri", "Sat").filterIndexed { i, _ -> (i + 1) in days }.joinToString()
 }
 
-private fun changesText(o: Overrides) = buildList {
-    fun onOff(name: String, v: Boolean?) { if (v != null) add("$name ${if (v) "on" else "off"}") }
-    onOff("Keep on", o.keepOn); onOff("Eye presence", o.faceMode); onOff("Falling asleep", o.asleepMode)
-    onOff("In hand", o.heldMode); onOff("Angle", o.tiltMode)
-    o.rotation?.let { add("Rotation ${it.label}") }
-}.joinToString().ifEmpty { "No changes" }
-
 internal fun newSchedule() = Schedule(
     id = UUID.randomUUID().toString(), name = "Bedtime",
     start = Trigger(TriggerKind.SUNSET), end = Trigger(TriggerKind.ASLEEP),
     changes = Overrides(faceMode = true, asleepMode = true, rotation = RotationMode.FACE),
 )
-
-@Composable
-fun SchedulesGroup(s: Settings, status: Status) {
-    var editing by remember { mutableStateOf<Schedule?>(null) }
-    SettingsGroup("Schedules", buildList {
-        add {
-            SwitchRow("Schedules", if (status.activeSchedules.isEmpty()) "Change settings at certain times: from a time, sunrise or sunset, until a time or until you fall asleep"
-                else "Active now: ${status.activeSchedules.joinToString()}",
-                s.schedulesOn, { v -> SettingsStore.update { it.copy(schedulesOn = v) } }, Icons.Rounded.Event)
-        }
-        s.schedules.forEach { sc ->
-            add {
-                ActionRow(sc.name,
-                    "${Scheduler.describe(sc.start)} until ${Scheduler.describe(sc.end)} · ${daysText(sc.days)}\n${changesText(sc.changes)}",
-                    if (sc.name in status.activeSchedules) Icons.Rounded.EventAvailable else Icons.Rounded.Schedule,
-                    trailing = {
-                        Switch(sc.enabled, { v ->
-                            SettingsStore.update { st -> st.copy(schedules = st.schedules.map { if (it.id == sc.id) it.copy(enabled = v) else it }) }
-                        })
-                    },
-                ) { editing = sc }
-            }
-        }
-        add { ActionRow("New schedule", "Starts as a bedtime example you can change", Icons.Rounded.Add) { editing = newSchedule() } }
-    })
-    editing?.let { sc -> ScheduleSheet(sc, s, onDismiss = { editing = null }) }
-}
 
 @Composable
 private fun TriggerEditor(label: String, t: Trigger, allowAsleep: Boolean, onChange: (Trigger) -> Unit) {

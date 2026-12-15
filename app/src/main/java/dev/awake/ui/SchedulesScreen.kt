@@ -29,7 +29,7 @@ fun SchedulesScreen(s: Settings, status: Status) = Page("Schedules", status, sch
             s.schedulesOn, { v -> SettingsStore.update { it.copy(schedulesOn = v) } }, Icons.Rounded.Event)
     })
     s.schedules.forEach { sc ->
-        ScheduleFlow(sc, active = sc.name in status.activeSchedules, masterOn = s.schedulesOn) { editing = sc }
+        ScheduleFlow(sc, active = sc.id in status.activeScheduleIds, masterOn = s.schedulesOn) { editing = sc }
     }
     SettingsGroup(null, listOf {
         ActionRow("New schedule", "Starts as a bedtime example you can change", Icons.Rounded.Add) { editing = newSchedule() }
