@@ -99,6 +99,7 @@ class AwakeService : LifecycleService() {
     private var pendingCount = 0
     /** You changed rotation yourself: Awake leaves it alone until then. */
     private var rotationHandsOffUntil = 0L
+    private var lastUnfolded: Boolean? = null
     private var fgTypes = -1
     private var cameraNote: String? = null
     private var lastNotif: NotifContent? = null
@@ -256,6 +257,7 @@ class AwakeService : LifecycleService() {
 
     override fun onConfigurationChanged(newConfig: android.content.res.Configuration) {
         super.onConfigurationChanged(newConfig)
+        if (unfolded != lastUnfolded) { lastUnfolded = unfolded; screen.ignoreRotationChangesUntil = SystemClock.elapsedRealtime() + 3_000 }
         evaluate()
     }
 
@@ -289,6 +291,7 @@ class AwakeService : LifecycleService() {
                     headAngle = h; pendingHead = null; pendingCount = 0; steadyLooks = 0
                 } else if (pendingCount >= needed) {
                     Log.d(TAG, "face says $h but the phone hasn't turned: staying at $current")
+                    steadyLooks++ // stays pending (a turn can still confirm it) but checks at the normal pace again
                 }
             }
         }
@@ -422,10 +425,10 @@ class AwakeService : LifecycleService() {
             closedStreak = 0 // not seen: a single closed-eye check before this doesn't carry on
         }
         // Still there after a warning was cancelled by a look: keep it going.
-        if (r.found && (r.eyesOpen || !settings.requireEyesOpen) && now < lookedUntil) lookedUntil = now + maxOf(settings.faceGraceSec, 10) * 1000L
+        if (r.found && (r.eyesOpen || !settings.requireEyesOpen) && now < lookedUntil) lookedUntil = now + maxOf(settings.faceGraceSec, settings.faceIntervalSec + 5, 10) * 1000L
         if (r.found && (r.eyesOpen || !settings.requireEyesOpen) && warnUntil > 0) {
             EventLog.add(LogKind.WARN, "Warning cancelled: saw you looking")
-            lookedUntil = now + maxOf(settings.faceGraceSec, 10) * 1000L
+            lookedUntil = now + maxOf(settings.faceGraceSec, settings.faceIntervalSec + 5, 10) * 1000L
             endWarning()
         }
         if (r.found) {
@@ -437,7 +440,7 @@ class AwakeService : LifecycleService() {
             eyesOpen = null
             // Nobody there: nothing new to follow, so check less often too (turning the phone still checks at once).
             steadyLooks++
-            if (r.tooDark) lastTooDarkAt = now
+            lastTooDarkAt = if (r.tooDark) now else 0
         }
         lastBrightness = r.brightness
         evaluate()
@@ -527,7 +530,7 @@ class AwakeService : LifecycleService() {
         // Too dark for the camera: the light sensor says so before looking, or the last look came back black.
         val lux = tilt.lux
         val luxDark = lux != null && lux < DARK_LUX
-        val dark = luxDark || (lastTooDarkAt > 0 && now - lastTooDarkAt < maxOf(s.faceIntervalSec * 2_000L, 10_000L))
+        val dark = luxDark || (lastTooDarkAt > 0 && now - lastTooDarkAt < (s.faceIntervalSec * 2_000L).coerceIn(10_000L, 60_000L))
 
         val others = if (overarching != null) listOf(overarching) else buildList {
             if (s.whileCharging && charging) add("Charging")
@@ -563,6 +566,7 @@ class AwakeService : LifecycleService() {
             if (base.keepOn && s.asleepEndsCaffeinate) {
                 EventLog.add(LogKind.OFF, "Caffeinate off: you fell asleep")
                 SettingsStore.update { it.copy(keepOn = false, timerEndsAt = 0) }
+                return // the settings change runs evaluate again with Caffeinate off
             }
         }
         val reasons = when {
@@ -632,7 +636,7 @@ class AwakeService : LifecycleService() {
         val lookForAsleep = asleepWatch && !asleepHold
         val interval = when {
             // A new direction was seen once: check again soon to confirm it.
-            lookForRotation && pendingHead != null -> 2
+            lookForRotation && pendingHead != null && pendingCount < s.rotationConfirmLooks -> 2
             lookForAwake || lookForAsleep -> s.faceIntervalSec
             // Picture steady: back off (5 s, 10 s, 20 s, 30 s) to save battery during long videos.
             else -> maxOf(s.faceIntervalSec, minOf(MAX_ROTATION_LOOK_SEC, s.faceIntervalSec shl minOf(steadyLooks, 4)))
@@ -647,7 +651,10 @@ class AwakeService : LifecycleService() {
 
         // Follow face: the last direction seen. When the camera can't tell (no face, too dark), keep it: only fall back to
         // gravity before the first sighting, or once that sighting is old and the phone has been turned since.
-        val head = headAngle?.takeIf { now - headSeenAt < HEAD_MEMORY_MS || tilt.lastTurnAt < headSeenAt } ?: edge?.times(90)
+        if (headAngle != null && now - headSeenAt >= HEAD_MEMORY_MS && tilt.lastTurnAt > headSeenAt) {
+            headAngle = null; pendingHead = null; pendingCount = 0 // old and the phone moved since: start again from gravity
+        }
+        val head = headAngle ?: edge?.times(90)
         val orientation = when (rotationMode) {
             RotationMode.SYSTEM -> ActivityInfo.SCREEN_ORIENTATION_UNSPECIFIED
             RotationMode.AUTO -> ActivityInfo.SCREEN_ORIENTATION_FULL_SENSOR
@@ -751,12 +758,13 @@ class AwakeService : LifecycleService() {
         )
         StatusStore.flow.value = status
         // Home screen widget: redraw when what it shows changes.
-        val widgetKey = listOf(status.running, status.awake, status.reasons, status.warningSec, status.orientationLabel, base.keepOn, base.faceMode, base.rotation)
+        val widgetKey = listOf(status.running, status.awake, status.reasons, status.warningSec, status.orientationLabel, base.keepOn, base.faceMode,
+            base.rotation, status.heat, status.dark, status.batteryGuardReason, status.nextLookSec != null)
         if (widgetKey != lastWidgetKey) {
             lastWidgetKey = widgetKey
             lifecycleScope.launch { AwakeWidget.refresh(this@AwakeService) }
         }
-        updateNotification(status, s, faceKnown = head != null && headAngle != null && now - headSeenAt < HEAD_MEMORY_MS, overarching = overarching)
+        updateNotification(status, s, faceKnown = head != null && headAngle != null && now - headSeenAt < HEAD_MEMORY_MS, overarching = overarching.takeIf { reasons.isNotEmpty() })
     }
 
     /** Plain words for why a keep-on reason ended, for the history log. */
@@ -851,7 +859,7 @@ class AwakeService : LifecycleService() {
         val base = SettingsStore.value
         val caffeinated = base.keepOn
         val title = when {
-            st.warningSec != null -> "Going to sleep in ${st.warningSec} s"
+            st.warningSec != null -> "Going to sleep soon"
             caffeinated -> if (base.timerEndsAt > 0) "Caffeinate timer" else "Caffeinate"
             overarching != null -> "Kept on by $overarching"
             st.awake -> "Screen kept on"
@@ -904,8 +912,7 @@ class AwakeService : LifecycleService() {
                     }
                 )
             }
-            if (overarching == null && st.tiltDeg != null && st.holdState != null)
-                add("Phone: about ${(st.tiltDeg + 5) / 10 * 10}°, ${st.holdState.lowercase()}")
+            if (overarching == null && st.holdState != null) add("Phone: ${st.holdState.lowercase()}")
             st.note?.let { add(it) }
         }
         val n = NotifContent(title, short, lines.joinToString("\n"), st.awake)

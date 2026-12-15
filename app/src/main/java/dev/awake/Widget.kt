@@ -92,7 +92,7 @@ private fun widgetModel(s: Settings, st: Status): WidgetModel {
         DateFormat.getTimeInstance(DateFormat.SHORT).format(Date((System.currentTimeMillis() - it * 1000L) / 60_000 * 60_000))
     }
     val checking = when {
-        st.heat != null && st.nextLookSec == null -> "paused, phone hot"
+        st.heat?.contains("paused") == true -> "paused, phone hot"
         st.batteryGuardReason != null -> "paused (${st.batteryGuardReason.lowercase()})"
         st.dark -> "paused, too dark"
         st.nextLookSec != null -> "checking"

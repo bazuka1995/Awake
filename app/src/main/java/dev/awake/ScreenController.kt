@@ -82,10 +82,13 @@ class ScreenController(private val context: Context) {
 
     /** Called when someone else (you, in Quick Settings or with the rotate button) changes the rotation setting. */
     var onUserRotation: (() -> Unit)? = null
+    /** Folding or unfolding can make the system rewrite rotation itself: those changes aren't you. */
+    var ignoreRotationChangesUntil = 0L
 
     private val rotationObserver = object : android.database.ContentObserver(android.os.Handler(android.os.Looper.getMainLooper())) {
         override fun onChange(selfChange: Boolean) {
             val ea = expectAccel ?: return
+            if (android.os.SystemClock.elapsedRealtime() < ignoreRotationChangesUntil) return
             val cr = context.contentResolver
             val accel = SysSettings.System.getInt(cr, SysSettings.System.ACCELEROMETER_ROTATION, 1)
             val user = SysSettings.System.getInt(cr, SysSettings.System.USER_ROTATION, 0)
