@@ -682,11 +682,9 @@ class AwakeService : LifecycleService() {
 
     private fun channelFor(s: Settings, awake: Boolean): String {
         val icon = (s.notifLiveUpdate && s.keepOn) || s.notifIcon == NotifIcon.ALWAYS || (s.notifIcon == NotifIcon.WHILE_AWAKE && awake)
-        return when {
-            !icon -> CH_MIN
-            s.notifHighPriority -> CH_HIGH
-            else -> CH_LOW
-        }
+        // Android only shows status bar icons for notifications above "silent", so the icon needs the normal level
+        // (still without sound or vibration). Without the icon it sits in the Silent section.
+        return if (icon) CH_HIGH else CH_LOW
     }
 
     private fun screenTimeoutText(): String {

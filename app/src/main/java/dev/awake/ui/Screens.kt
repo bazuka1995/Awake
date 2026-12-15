@@ -576,9 +576,10 @@ fun AppSettingsScreen(s: Settings, status: Status, perms: Perms) = Page("Setting
                 Text(
                     when (s.notifIcon) {
                         NotifIcon.ALWAYS -> "The icon is always in the status bar."
-                        NotifIcon.WHILE_AWAKE -> "The icon only appears while something is keeping the screen on."
-                        NotifIcon.NEVER -> "No icon; the notification sits collapsed at the bottom of the shade."
-                    },
+                        NotifIcon.WHILE_AWAKE -> "The icon appears while something is keeping the screen on."
+                        NotifIcon.NEVER -> "No icon."
+                    } + " With the icon, the notification sits with your other notifications (still silent); " +
+                        "without it, in the Silent section. Android only shows icons for notifications outside Silent.",
                     style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant,
                     modifier = Modifier.padding(top = 10.dp, start = 4.dp),
                 )
@@ -588,20 +589,6 @@ fun AppSettingsScreen(s: Settings, status: Status, perms: Perms) = Page("Setting
             SwitchRow("Icon shows what's happening", "An eye while the screen is kept on, a moon while it sleeps normally",
                 s.notifStateIcon, { v -> SettingsStore.update { it.copy(notifStateIcon = v) } }, Icons.Rounded.Visibility,
                 enabled = s.notifIcon != NotifIcon.NEVER)
-        },
-        {
-            Column(Modifier.padding(16.dp)) {
-                Text("Priority", style = MaterialTheme.typography.titleMedium)
-                Spacer(Modifier.height(8.dp))
-                ChoiceGroup(listOf(false to "Low", true to "High"), s.notifHighPriority,
-                    { v -> SettingsStore.update { it.copy(notifHighPriority = v) } })
-                Text(
-                    if (s.notifHighPriority) "Near the top of the shade with your other notifications. Still silent."
-                    else "In the \"Silent\" section at the bottom of the shade.",
-                    style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    modifier = Modifier.padding(top = 10.dp, start = 4.dp),
-                )
-            }
         },
         {
             SwitchRow("Show details", "Every reason, the app rule, rotation, face and phone angle when expanded",
