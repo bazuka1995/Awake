@@ -69,7 +69,9 @@ class AwakeWidgetReceiver : GlanceAppWidgetReceiver() {
 private fun Content(s: Settings, st: Status) {
     val c = GlanceTheme.colors
     val awake = st.running && st.awake
-    val wide = LocalSize.current.width >= 180.dp
+    val wide = LocalSize.current.width >= 200.dp
+    // A margin around the card, so it doesn't touch the widgets next to it.
+    Box(GlanceModifier.fillMaxSize().padding(8.dp)) {
     Column(
         GlanceModifier.fillMaxSize().cornerRadius(24.dp)
             .background(if (awake) c.primaryContainer else c.widgetBackground)
@@ -109,6 +111,7 @@ private fun Content(s: Settings, st: Status) {
             WidgetButton(R.drawable.ic_rotate, if (wide) when (s.rotation) { RotationMode.SYSTEM -> "System"; RotationMode.AUTO -> "Auto"; RotationMode.PORTRAIT -> "Portrait"; RotationMode.FACE -> "Face" } else null,
                 s.rotation != RotationMode.SYSTEM, actionRunCallback<CycleRotation>(), GlanceModifier.defaultWeight())
         }
+    }
     }
 }
 
