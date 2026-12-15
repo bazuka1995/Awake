@@ -32,7 +32,7 @@ All the rules work together: the screen stays on if any one of them says so.
 
 ## Quick Settings tiles and widget
 
-- Tiles: **Stay awake** (keep-on button), **Rotation** (cycles the modes) and **Eye presence**.
+- Tiles: **Caffeinate** (keep-on button), **Rotation** (cycles the modes) and **Eye presence**.
 - A home screen widget shows what's keeping the screen on, with Keep on, Eyes and Rotation buttons.
 
 ## Automation (MacroDroid, Tasker)

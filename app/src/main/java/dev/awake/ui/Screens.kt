@@ -299,7 +299,7 @@ fun StatusCard(status: Status, onClick: () -> Unit = {}) {
                     style = MaterialTheme.typography.titleLarge,
                 )
                 val details = buildList {
-                    if (awake) add(status.reasons.joinToString(" · "))
+                    if (awake && status.reasons.isNotEmpty()) add(status.reasons.joinToString(" · "))
                     status.timerLeftSec?.let { add("%d:%02d left".format(it / 60, it % 60)) }
                     if (status.running && status.orientationLabel != "System") add("Rotation: ${status.orientationLabel}")
                 }
@@ -641,7 +641,7 @@ fun AppSettingsScreen(s: Settings, status: Status, perms: Perms) = Page("Setting
         }
     })
     Text(
-        "Tip: Quick Settings has three Awake tiles: Stay awake, Rotation and Eye presence.",
+        "Tip: Quick Settings has three Awake tiles: Caffeinate, Rotation and Eye presence.",
         style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant,
         modifier = Modifier.padding(horizontal = 32.dp, vertical = 16.dp),
     )

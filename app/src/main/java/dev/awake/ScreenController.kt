@@ -26,10 +26,11 @@ class ScreenController(private val context: Context) {
 
     val canOverlay get() = SysSettings.canDrawOverlays(context)
 
-    fun apply(keepOn: Boolean, orientation: Int) {
+    /** [watchTouches]: keep the invisible window even when it isn't needed for anything else, to notice touches. */
+    fun apply(keepOn: Boolean, orientation: Int, watchTouches: Boolean = false) {
         if (canOverlay) {
             releaseWakeLock()
-            val wantOverlay = keepOn || orientation != ActivityInfo.SCREEN_ORIENTATION_UNSPECIFIED
+            val wantOverlay = keepOn || watchTouches || orientation != ActivityInfo.SCREEN_ORIENTATION_UNSPECIFIED
             if (!wantOverlay) { removeOverlay(); return }
             val p = params ?: newParams()
             val flags = baseFlags or (if (keepOn) WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON else 0)
@@ -51,7 +52,8 @@ class ScreenController(private val context: Context) {
     }
 
     fun release() {
-        setDim(false)
+        dimView?.let { it.animate().cancel(); runCatching { wm.removeView(it) } }
+        dimView = null
         removeOverlay()
         releaseWakeLock()
         lockRotation(null)
@@ -69,6 +71,8 @@ class ScreenController(private val context: Context) {
     companion object {
         /** Pass to [lockRotation] to turn Android's auto-rotate on. */
         const val AUTO_ROTATE = -1
+        private const val DIM_IN_MS = 1_200L
+        private const val DIM_OUT_MS = 400L
     }
 
     /** [rotation] is a Surface.ROTATION_* value, [AUTO_ROTATE], or null to give rotation back to the user. */
@@ -140,12 +144,27 @@ class ScreenController(private val context: Context) {
                 // Below Android's 0.8 limit, so touches still reach the app underneath.
                 alpha = 0.6f
                 layoutInDisplayCutoutMode = WindowManager.LayoutParams.LAYOUT_IN_DISPLAY_CUTOUT_MODE_ALWAYS
+                // Cover the status and navigation bars too, not just the app area.
+                if (android.os.Build.VERSION.SDK_INT >= 30) fitInsetsTypes = 0
             }
-            val v = View(context).apply { setBackgroundColor(android.graphics.Color.BLACK) }
-            runCatching { wm.addView(v, p) }.onSuccess { dimView = v }
-        } else if (!on) {
-            dimView?.let { runCatching { wm.removeView(it) } }
+            // The layer itself fades in, so the screen eases darker instead of snapping.
+            val v = View(context).apply { setBackgroundColor(android.graphics.Color.BLACK); alpha = 0f }
+            runCatching { wm.addView(v, p) }.onSuccess {
+                dimView = v
+                v.animate().alpha(1f).setDuration(DIM_IN_MS).setInterpolator(android.view.animation.DecelerateInterpolator(1.5f)).start()
+            }
+        } else if (on) {
+            // Dimming again while it was fading out: fade back in.
+            dimView?.animate()?.cancel()
+            dimView?.animate()?.alpha(1f)?.setDuration(DIM_IN_MS)?.start()
+        } else {
+            val v = dimView ?: return
             dimView = null
+            v.animate().cancel()
+            v.animate().alpha(0f).setDuration(DIM_OUT_MS)
+                .setInterpolator(android.view.animation.AccelerateInterpolator())
+                .withEndAction { runCatching { wm.removeView(v) } }
+                .start()
         }
     }
 

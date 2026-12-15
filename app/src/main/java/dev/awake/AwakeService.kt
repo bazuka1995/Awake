@@ -100,6 +100,10 @@ class AwakeService : LifecycleService() {
     private var wasAwake = false
     private var warnUntil = 0L
     private var lastTouchAt = 0L
+    /** Seeing you during a warning keeps the screen on this long, even with Eye presence off. */
+    private var lookedUntil = 0L
+    /** A touch cancelled the warning: warn again before the phone's own timeout runs out. */
+    private var rearmWarning = false
     // Falling asleep.
     private var eyesClosedSince = 0L
     /** After pausing for sleep: keep nothing on until the screen goes off or you touch it. */
@@ -126,7 +130,7 @@ class AwakeService : LifecycleService() {
             when (i.action) {
                 Intent.ACTION_SCREEN_OFF -> {
                     if (screenOn) EventLog.add(LogKind.OFF, "Screen turned off" + if (wasAwake) "" else lastOffWhy)
-                    screenOn = false; face.cancel(); endWarning(); asleepHold = false; eyesClosedSince = 0
+                    screenOn = false; face.cancel(); endWarning(); asleepHold = false; eyesClosedSince = 0; rearmWarning = false; lookedUntil = 0
                 }
                 Intent.ACTION_SCREEN_ON, Intent.ACTION_USER_PRESENT -> {
                     if (!screenOn) EventLog.add(LogKind.INFO, "Screen turned on")
@@ -228,7 +232,7 @@ class AwakeService : LifecycleService() {
     /** A touch anywhere: you're there, so stop any warning and any "fell asleep" hold. */
     private fun onUserTouch() {
         lastTouchAt = SystemClock.elapsedRealtime()
-        if (warnUntil > 0) EventLog.add(LogKind.WARN, "Warning cancelled: screen touched")
+        if (warnUntil > 0) { EventLog.add(LogKind.WARN, "Warning cancelled: screen touched"); rearmWarning = true }
         endWarning()
         asleepHold = false
         eyesClosedSince = 0
@@ -299,8 +303,11 @@ class AwakeService : LifecycleService() {
             if (r.eyesOpen) { eyesClosedSince = 0; asleepHold = false }
             else if (eyesClosedSince == 0L) eyesClosedSince = now
         }
+        // Still there after a warning was cancelled by a look: keep it going.
+        if (r.found && (r.eyesOpen || !settings.requireEyesOpen) && now < lookedUntil) lookedUntil = now + maxOf(settings.faceGraceSec, 10) * 1000L
         if (r.found && (r.eyesOpen || !settings.requireEyesOpen) && warnUntil > 0) {
             EventLog.add(LogKind.WARN, "Warning cancelled: saw you looking")
+            lookedUntil = now + maxOf(settings.faceGraceSec, 10) * 1000L
             endWarning()
         }
         if (r.found) {
@@ -312,6 +319,8 @@ class AwakeService : LifecycleService() {
             lastTooDarkAt = 0
         } else {
             eyesOpen = null
+            // Nobody there: nothing new to follow, so check less often too (turning the phone still checks at once).
+            steadyLooks++
             if (r.tooDark) lastTooDarkAt = now
         }
         lastBrightness = r.brightness
@@ -385,6 +394,8 @@ class AwakeService : LifecycleService() {
         val resting = faceDownOnSurface || tilt.stillFor(s.restSec)
         val tiltOk = t != null && t in s.tiltMin..s.tiltMax && !(s.ignoreResting && resting)
         val faceRecent = lastFaceAt > 0 && now - lastFaceAt < s.faceGraceSec * 1000L
+        // Touching the screen means you're there: no need for the camera (or its status bar icon) until you stop.
+        val touchRecent = screenOn && lastTouchAt > 0 && now - lastTouchAt < s.faceGraceSec * 1000L
 
         // Too dark for the camera: the light sensor says so before looking, or the last look came back black.
         val lux = tilt.lux
@@ -403,10 +414,12 @@ class AwakeService : LifecycleService() {
         val found = when {
             !s.faceMode -> others
             faceRecent -> others + "Looking"
+            touchRecent -> others + "Touching"
             // Can't see you: fall back to KinScreen-style "is it in a hand?"
             dark && s.darkFallback && t != null && !resting -> others + "Dark, in hand"
             else -> others
         }
+            .let { if (now < lookedUntil && "Looking" !in it) it + "You looked" else it }
 
         // Falling asleep: eyes shut long enough while something plays = pause it and let the screen sleep.
         val mediaPlaying = getSystemService(AudioManager::class.java).isMusicActive
@@ -459,10 +472,11 @@ class AwakeService : LifecycleService() {
         ) {
             warnUntil = now + s.warnSec * 1000L
             screen.setDim(true)
+            rearmWarning = false
             lastLookAt = 0 // look right away: seeing you cancels it
             EventLog.add(LogKind.WARN, "Dimmed: sleeping in ${s.warnSec}s unless you touch or look")
         }
-        wasAwake = reasonsAwake || (warnUntil > 0 && now < warnUntil)
+        wasAwake = reasonsAwake || (warnUntil > 0 && now < warnUntil) || rearmWarning
         // Past the warning: let go, and undim if the screen is still on a moment later.
         if (warnUntil > 0 && now > warnUntil + 2_000) endWarning()
         val warning = warnUntil > 0 && now < warnUntil
@@ -477,7 +491,7 @@ class AwakeService : LifecycleService() {
 
         // Look for a face when it matters: to decide on staying awake, or to set the rotation.
         // Not when the light sensor already says it's too dark to see anything.
-        val lookForAwake = (s.faceMode && others.isEmpty() && !asleepHold) || warning
+        val lookForAwake = ((s.faceMode || now < lookedUntil) && others.isEmpty() && !asleepHold && !touchRecent) || warning
         val lookForRotation = rotationMode == RotationMode.FACE
         val lookForAsleep = asleepWatch && !asleepHold
         val interval = when {
@@ -508,7 +522,7 @@ class AwakeService : LifecycleService() {
                 })
             lastOrientation = orientation
         }
-        screen.apply(awake, orientation)
+        screen.apply(awake, orientation, watchTouches = s.faceMode || wasAwake)
         // Also set the system rotation lock: the only thing large screens (the inner display) obey.
         screen.lockRotation(
             when (orientation) {
@@ -591,6 +605,8 @@ class AwakeService : LifecycleService() {
             else -> "angle $t° outside ${s.tiltMin}–${s.tiltMax}°"
         }
         "In hand" -> "phone put down (still for ${s.restSec}s)"
+        "You looked" -> "you looked away"
+        "Touching" -> "no touch for ${s.faceGraceSec}s"
         "Charging" -> "unplugged"
         "Unfolded" -> "folded"
         "Timer", "Always on" -> "$reason turned off"
