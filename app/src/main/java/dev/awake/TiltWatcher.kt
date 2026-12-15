@@ -58,7 +58,10 @@ class TiltWatcher(context: Context) : SensorEventListener {
         primed = false
         accPrimed = false
         lastMotionAt = SystemClock.elapsedRealtime() // assume held when the screen comes on
-        (gravity ?: accel)?.let { sm.registerListener(this, it, SensorManager.SENSOR_DELAY_UI) }
+        // Gravity only gives the angle and which edge is down: 5 a second is plenty. Raw acceleration (no gravity
+        // sensor) also stands in for the wobble, so it stays fast.
+        if (gravity != null) sm.registerListener(this, gravity, SensorManager.SENSOR_DELAY_NORMAL)
+        else accel?.let { sm.registerListener(this, it, SensorManager.SENSOR_DELAY_UI) }
         if (gravity != null && gyro == null && accel != null) sm.registerListener(this, accel, SensorManager.SENSOR_DELAY_UI)
         gyro?.let { sm.registerListener(this, it, SensorManager.SENSOR_DELAY_UI) }
         proximity?.let { sm.registerListener(this, it, SensorManager.SENSOR_DELAY_NORMAL) }
@@ -81,7 +84,6 @@ class TiltWatcher(context: Context) : SensorEventListener {
         when (e.sensor.type) {
             Sensor.TYPE_GRAVITY -> updateTilt(e.values, 1f)
             Sensor.TYPE_ACCELEROMETER -> {
-                // Without a gyroscope, movement is the accelerometer's deviation from its smoothed value.
                 // Without a gyroscope, movement is the accelerometer's deviation from its own smoothed value.
                 if (gyro == null) {
                     if (accPrimed) {

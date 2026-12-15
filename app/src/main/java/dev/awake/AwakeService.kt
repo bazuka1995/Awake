@@ -138,6 +138,13 @@ class AwakeService : LifecycleService() {
     private var looksToday = 0
     private var cameraMsToday = 0L
     private var counterDay = -1
+    private var nextMidnight = 0L
+    // Cached so evaluate() doesn't ask other processes every second.
+    private var screenTimeoutMs = 30_000L
+    private var keyguardLocked = false
+    private val timeoutObserver = object : android.database.ContentObserver(Handler(Looper.getMainLooper())) {
+        override fun onChange(selfChange: Boolean) { readScreenTimeout() }
+    }
     // For the history log.
     private var activeScheduleIds: Set<String> = emptySet()
     private var lastOrientation: Int? = null
@@ -159,6 +166,7 @@ class AwakeService : LifecycleService() {
                     }
                 }
                 Intent.ACTION_SCREEN_ON, Intent.ACTION_USER_PRESENT -> {
+                    keyguardLocked = getSystemService(android.app.KeyguardManager::class.java).isKeyguardLocked
                     if (!screenOn) EventLog.add(LogKind.INFO, "Screen turned on")
                     screenOn = true; lastLookAt = 0; lastTouchAt = SystemClock.elapsedRealtime()
                 }
@@ -183,7 +191,8 @@ class AwakeService : LifecycleService() {
     private val tick = object : Runnable {
         override fun run() {
             evaluate()
-            handler.postDelayed(this, 1000)
+            // Screen off: almost nothing to decide (it wakes everything again via SCREEN_ON), so tick rarely.
+            handler.postDelayed(this, if (screenOn) 1000L else 15_000L)
         }
     }
 
@@ -199,6 +208,9 @@ class AwakeService : LifecycleService() {
         screen.onUserRotation = ::onUserRotation
         lastAsleepAt = getSharedPreferences("awake_state", MODE_PRIVATE).getLong("lastAsleepAt", 0)
         screenOn = getSystemService(PowerManager::class.java).isInteractive
+        keyguardLocked = getSystemService(android.app.KeyguardManager::class.java).isKeyguardLocked
+        readScreenTimeout()
+        contentResolver.registerContentObserver(SysSettings.System.getUriFor(SysSettings.System.SCREEN_OFF_TIMEOUT), false, timeoutObserver)
         if (Build.VERSION.SDK_INT >= 29) getSystemService(PowerManager::class.java).let { pm ->
             thermalStatus = pm.currentThermalStatus
             pm.addThermalStatusListener(mainExecutor, thermalListener)
@@ -244,6 +256,7 @@ class AwakeService : LifecycleService() {
     override fun onDestroy() {
         handler.removeCallbacksAndMessages(null)
         runCatching { unregisterReceiver(receiver) }
+        contentResolver.unregisterContentObserver(timeoutObserver)
         if (Build.VERSION.SDK_INT >= 29) runCatching { getSystemService(PowerManager::class.java).removeThermalStatusListener(thermalListener) }
         tilt.stop()
         face.shutdown()
@@ -470,8 +483,13 @@ class AwakeService : LifecycleService() {
         val s = activeSchedules.fold(base) { acc, sc -> acc.with(sc.changes) }
 
         // Camera use today, and the battery guard.
-        val today = java.util.Calendar.getInstance().get(java.util.Calendar.DAY_OF_YEAR)
-        if (today != counterDay) { counterDay = today; looksToday = 0; cameraMsToday = 0 }
+        if (wallNow >= nextMidnight) {
+            val c = java.util.Calendar.getInstance()
+            counterDay = c.get(java.util.Calendar.DAY_OF_YEAR); looksToday = 0; cameraMsToday = 0
+            c.set(java.util.Calendar.HOUR_OF_DAY, 0); c.set(java.util.Calendar.MINUTE, 0); c.set(java.util.Calendar.SECOND, 0)
+            c.set(java.util.Calendar.MILLISECOND, 0); c.add(java.util.Calendar.DAY_OF_YEAR, 1)
+            nextMidnight = c.timeInMillis
+        }
         val guard = when {
             !s.batteryGuard -> null
             !charging && batteryLevel != null && batteryLevel!! < s.minBattery -> "Battery at $batteryLevel%"
@@ -549,7 +567,7 @@ class AwakeService : LifecycleService() {
             .let { if (overarching == null && now < lookedUntil && "Looking" !in it) it + "You looked" else it }
 
         // Falling asleep: eyes shut long enough while something plays = pause it and let the screen sleep.
-        val mediaPlaying = getSystemService(AudioManager::class.java).isMusicActive
+        val mediaPlaying = s.asleepMode && screenOn && getSystemService(AudioManager::class.java).isMusicActive
         val asleepWatch = s.asleepMode && screenOn && (mediaPlaying || activeSchedules.any { it.end.kind == TriggerKind.ASLEEP })
         inHand = t != null && !resting
         if (!asleepWatch) { eyesClosedSince = 0; closedStreak = 0 }
@@ -792,8 +810,11 @@ class AwakeService : LifecycleService() {
     }
 
     /** The phone's own screen timeout. */
-    private fun systemTimeoutMs(): Long =
-        runCatching { SysSettings.System.getLong(contentResolver, SysSettings.System.SCREEN_OFF_TIMEOUT) }.getOrDefault(30_000L)
+    private fun systemTimeoutMs(): Long = screenTimeoutMs
+
+    private fun readScreenTimeout() {
+        screenTimeoutMs = SysSettings.System.getInt(contentResolver, SysSettings.System.SCREEN_OFF_TIMEOUT, 30_000).toLong()
+    }
 
     private fun orientationForHead(angle: Int?, swap: Boolean): Int = when (angle) {
         null, 0 -> ActivityInfo.SCREEN_ORIENTATION_PORTRAIT
@@ -845,7 +866,7 @@ class AwakeService : LifecycleService() {
     }
 
     private fun screenTimeoutText(): String {
-        val ms = SysSettings.System.getInt(contentResolver, SysSettings.System.SCREEN_OFF_TIMEOUT, 30_000)
+        val ms = screenTimeoutMs
         return if (ms >= 60_000) "${ms / 60_000} min" else "${ms / 1000} s"
     }
 
@@ -919,7 +940,7 @@ class AwakeService : LifecycleService() {
         // Rebuild only when something shown changes (text, look settings, or the buttons' labels).
         val key = listOf(n, s.notifIcon, s.notifStateIcon, s.notifDetails, s.notifButtons,
             s.notifOnLockScreen, s.notifLiveUpdate, base.keepOn, base.timerEndsAt,
-            getSystemService(android.app.KeyguardManager::class.java).isKeyguardLocked)
+            keyguardLocked)
         if (key == lastNotifKey) return
         lastNotifKey = key
         lastNotif = n
@@ -932,7 +953,7 @@ class AwakeService : LifecycleService() {
         val s = SettingsStore.value
         // Buttons go through an invisible activity: that's what makes Android close the shade after the tap. On the lock
         // screen an activity would ask you to unlock first, so there they go straight to the service.
-        val locked = getSystemService(android.app.KeyguardManager::class.java).isKeyguardLocked
+        val locked = keyguardLocked
         fun action(a: String, code: Int) = if (locked) PendingIntent.getService(this, code,
             Intent(this, AwakeService::class.java).setAction(a), PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT)
         else PendingIntent.getActivity(this, code,
