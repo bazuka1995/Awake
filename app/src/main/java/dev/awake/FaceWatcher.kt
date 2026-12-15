@@ -39,6 +39,8 @@ data class FaceResult(
     val headSure: Boolean = true,
     /** The eyes were actually classified (not a plain look, and not too small to tell). */
     val eyesChecked: Boolean = false,
+    /** The camera delivered no picture at all in time (another app has it, or it isn't allowed right now). */
+    val noFrames: Boolean = false,
 )
 
 /**
@@ -137,7 +139,10 @@ class FaceWatcher(private val context: Context, private val onResult: (FaceResul
     }
 
     private val timeout = Runnable {
-        finish(FaceResult(false, false, lastExtra, tooDark = brightest < DARK_LUMA, brightness = brightest))
+        // No frame got as far as being looked at: the camera never delivered (busy, or not allowed). That isn't darkness.
+        val analysed = frames > SKIP_FRAMES
+        finish(FaceResult(false, false, lastExtra, tooDark = analysed && brightest < DARK_LUMA, brightness = brightest,
+            noFrames = frames == 0))
     }
 
     private fun finish(r: FaceResult) {

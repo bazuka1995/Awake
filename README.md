@@ -7,8 +7,8 @@ Each tab starts with a status card and a "Right now" card that shows what that s
 
 - **Eyes (Eye presence)**
   - **Caffeinate**: a big keep-on button with an optional timer (15 min to 2 h), and "keep on while charging". While it's on it is the only thing shown as keeping the screen on, and the angle, hand and face checks rest to save battery. By default it ends (with its timer) when you turn the screen off, and when Falling asleep sees you nod off; both can be changed in Settings.
-  - *Keep on while I'm looking*: the front camera checks for your face every few seconds (2 s to 5 min), optionally only when your eyes are open. Touching the screen also counts as being there, so the camera isn't used while you're scrolling. When it's too dark for the camera, it can fall back to Hand presence.
-  - *Dim first*: before the screen goes off, it fades darker for a few seconds. Touch the screen or look at it to keep it on; if it sees you, it stays on while you keep looking.
+  - *Keep on while I'm looking*: the front camera checks for your face every few seconds (2 s to 5 min), optionally only when your eyes are open. Touching the screen also counts as being there, so the camera isn't used while you're scrolling. When it's too dark for the camera, it can fall back to Hand presence. If another app keeps the screen on (a video playing to an empty room) and it doesn't see you, it checks less and less often, down to once a minute, until it sees you or you touch the screen. If another app is using the camera, the Right now card says so and it tries again shortly.
+  - *Dim first*: before the screen goes off, it fades darker for a few seconds, timed to when the phone's own screen timeout would end after your last touch (so not while you've just been scrolling). Touch the screen or look at it to keep it on; if it sees you, it stays on while you keep looking.
   - *Pause when I fall asleep*: while a video or music plays and you're holding the phone, if your eyes stay closed for the time you set (seen closed twice in a row, so a blink doesn't count), it pauses playback and lets the screen sleep. Never with the phone resting on a table or bedside, or with the screen off.
 - **Hand (Hand presence)**
   - *Angle*: keep on while the phone is tilted within a range (0° flat face up, 90° upright, 180° face down above you).
@@ -20,7 +20,7 @@ Each tab starts with a status card and a "Right now" card that shows what that s
   - *System*: Android's own rotation setting is in charge.
   - *Auto*: the screen turns with the phone.
   - *Portrait*: always portrait, in every app, even lying on your side.
-  - *Follow face*: the screen turns to match which way your head points instead of which way is down. It only turns after you turn the phone and the camera agrees a set number of times in a row (1–4), so one odd reading can't flip it. When the camera can't tell, it keeps the current direction. Apps that choose their own direction (such as YouTube fullscreen, with its swipe gestures and Back) still get it.
+  - *Follow face*: the screen turns to match which way your head points instead of which way is down. It only turns after you turn the phone and the camera agrees a set number of times in a row (1–4), so one odd reading can't flip it. When the camera can't tell, it keeps the current direction. Turning the phone only counts once it's well past halfway (60° from where it was), so holding it at an angle doesn't flip back and forth. Apps that choose their own direction (such as YouTube fullscreen, with its swipe gestures and Back) still get it.
   - Camera readings with your head tilted about halfway between two directions are ignored, and a reading that disagrees with gravity needs one extra check. Optionally, *Trust gravity while upright* lets the tilt win and uses the camera only with the phone flat.
   - *When you rotate yourself*: tap auto-rotate or the rotate button and Awake leaves rotation to you for a while (1–30 min), or until you pick a rotation in Awake.
   - The inner (unfolded) screen can have its own rotation, and can keep the screen on while unfolded.
@@ -37,7 +37,8 @@ All the rules work together: the screen stays on if any one of them says so.
 
 ## Quick Settings tiles and widget
 
-- Tiles: **Caffeinate** (keep-on button), **Rotation** (cycles the modes) and **Eye presence**.
+- Tiles: **Caffeinate** (keep-on button), **Rotation** (cycles the modes) and **Eye presence**. While the shade is open they follow changes made anywhere else (the app, the widget, the notification, automation).
+- If the camera isn't allowed yet, the Eye presence tile and the widget's Eyes button open Awake to ask for it, then turn Eye presence on.
 - A home screen widget shows what's keeping the screen on, with Keep on, Eyes and Rotation buttons. Made taller, it also shows the rotation and when it last saw your face; made narrower, the buttons show icons only.
 
 ## Automation (MacroDroid, Tasker)
@@ -69,4 +70,4 @@ Open the folder in Android Studio, or run `./gradlew assembleDebug`. You need JD
 
 ## Permissions
 
-These are asked for when a feature needs them, and the Settings tab has a button for each: Display over other apps, Modify system settings, Usage access, Camera, Notifications and Unrestricted battery. Location (approximate) is asked for only to work out sunrise and sunset for schedules.
+These are asked for when a feature needs them, and the Settings tab has a button for each: Display over other apps, Modify system settings, Usage access, Camera, Notifications and Unrestricted battery. Location (approximate) is asked for only to work out sunrise and sunset for schedules. If you refused the camera with "Don't ask again", asking again opens Awake's page in Android's settings so you can allow it there.

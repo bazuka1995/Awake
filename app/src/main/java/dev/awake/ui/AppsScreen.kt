@@ -31,6 +31,8 @@ import dev.awake.RotationMode
 import dev.awake.Settings
 import dev.awake.SettingsStore
 import dev.awake.Status
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
 
 private data class AppInfo(val pkg: String, val label: String)
 
@@ -67,14 +69,26 @@ private fun isInstalled(context: Context, pkg: String) = appLabel(context, pkg) 
 
 private fun labelOf(context: Context, pkg: String) = appLabel(context, pkg) ?: pkg
 
+/** Icons drawn so far, so scrolling the app list back doesn't load them again. */
+private val iconCache = android.util.LruCache<String, ImageBitmap>(120)
+
 @Composable
 private fun AppIcon(pkg: String, size: Int = 40) {
     val context = LocalContext.current
-    val icon: ImageBitmap? = remember(pkg) {
-        runCatching { context.packageManager.getApplicationIcon(pkg).toBitmap(128, 128).asImageBitmap() }.getOrNull()
+    // Loaded off the main thread: drawing a few hundred icons there made the app list stutter as it opened.
+    var looked by remember(pkg) { mutableStateOf(false) }
+    val icon by produceState(iconCache.get(pkg), pkg) {
+        value = iconCache.get(pkg) ?: withContext(Dispatchers.IO) {
+            runCatching { context.packageManager.getApplicationIcon(pkg).toBitmap(128, 128).asImageBitmap() }.getOrNull()
+        }?.also { iconCache.put(pkg, it) }
+        looked = true
     }
-    if (icon != null) Image(icon, null, Modifier.size(size.dp).clip(RoundedCornerShape((size / 3).dp)))
-    else Icon(Icons.Rounded.Android, null, Modifier.size(size.dp))
+    val m = Modifier.size(size.dp)
+    when {
+        icon != null -> Image(icon!!, null, m.clip(RoundedCornerShape((size / 3).dp)))
+        looked -> Icon(Icons.Rounded.Android, null, m)
+        else -> Spacer(m)
+    }
 }
 
 private fun ruleSummary(r: AppRule) = listOfNotNull(
@@ -300,7 +314,8 @@ private fun PresetSheet(p: Preset, onSave: (Preset) -> Unit, onDelete: () -> Uni
 @Composable
 private fun AppPicker(exclude: Set<String>, multi: Boolean, onDone: (Set<String>) -> Unit, onDismiss: () -> Unit) {
     val context = LocalContext.current
-    val all = remember { launcherApps(context) }
+    // Asking the system for every app takes a moment: do it off the main thread, with a spinner meanwhile.
+    val all by produceState<List<AppInfo>?>(null) { value = withContext(Dispatchers.IO) { launcherApps(context) } }
     var query by remember { mutableStateOf("") }
     var chosen by remember { mutableStateOf(emptySet<String>()) }
     // A full page rather than a bottom sheet: the search stays at the top and the list ends above the keyboard.
@@ -335,7 +350,12 @@ private fun AppPicker(exclude: Set<String>, multi: Boolean, onDone: (Set<String>
                     singleLine = true, shape = RoundedCornerShape(28.dp),
                     modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp),
                 )
-                val shown = all.filter { it.pkg !in exclude && (query.isBlank() || it.label.contains(query, ignoreCase = true)) }
+                val apps = all
+                if (apps == null) {
+                    Box(Modifier.fillMaxWidth().weight(1f), contentAlignment = Alignment.Center) { LoadingIndicator() }
+                    return@Column
+                }
+                val shown = apps.filter { it.pkg !in exclude && (query.isBlank() || it.label.contains(query, ignoreCase = true)) }
                 LazyColumn(Modifier.fillMaxWidth().weight(1f), contentPadding = PaddingValues(top = 8.dp, bottom = 8.dp)) {
                     items(shown, key = { it.pkg }) { app ->
                         Row(

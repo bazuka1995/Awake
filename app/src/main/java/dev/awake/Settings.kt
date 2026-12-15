@@ -389,6 +389,8 @@ data class Status(
     /** Wobble above this counts as "in a hand". */
     val motionThreshold: Float = 0f,
     val faceSecondsAgo: Int? = null,
+    /** Eye presence: seconds the last sighting still keeps the screen on (null when it no longer does). */
+    val faceHoldSec: Int? = null,
     val eyesOpen: Boolean? = null,
     /** Which way the user's head points, in degrees clockwise from the top of the phone. */
     val headAngle: Int? = null,
@@ -398,6 +400,8 @@ data class Status(
     val foregroundApp: String? = null,
     val foregroundLabel: String? = null,
     val appRuleActive: Boolean = false,
+    /** The app rule in effect chose the rotation (not only keep-on). */
+    val ruleRotation: Boolean = false,
     val timerLeftSec: Int? = null,
     val note: String? = null,
     /** Dimmed, about to let the screen sleep; seconds left. */

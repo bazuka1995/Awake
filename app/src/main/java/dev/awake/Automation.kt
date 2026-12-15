@@ -94,18 +94,13 @@ class CommandReceiver : BroadcastReceiver() {
             n
         }
         if (SettingsStore.value != before) EventLog.add(LogKind.INFO, "Automation changed settings (" + x.keySet().filter { it != "token" }.joinToString() + ")")
-        AwakeService.sync(context)
-        Tiles.refreshAll(context)
+        // Started from the background, Android may refuse (allowed with Unrestricted battery): say so.
+        if (!AwakeService.sync(context)) EventLog.add(LogKind.WARN,
+            "Couldn't start Awake from the background: allow Unrestricted battery in Settings, or keep \"Always show status\" on")
     }
 }
 
 object Tiles {
-    fun refreshAll(context: Context) {
-        listOf(AwakeTileService::class.java, RotationTileService::class.java, EyesTileService::class.java).forEach {
-            TileService.requestListeningState(context, android.content.ComponentName(context, it))
-        }
-    }
-
     fun set(tile: Tile?, active: Boolean, subtitle: String) {
         tile ?: return
         tile.state = if (active) Tile.STATE_ACTIVE else Tile.STATE_INACTIVE
@@ -115,37 +110,35 @@ object Tiles {
 }
 
 /** Quick Settings tile: tap to go through System → Auto → Portrait → Follow face. */
-class RotationTileService : TileService() {
-    override fun onStartListening() { SettingsStore.init(this); refresh() }
+class RotationTileService : FollowingTile() {
 
     override fun onClick() {
         SettingsStore.init(this)
         AwakeService.cycleDefaultRotation(this)
         AwakeService.sync(this)
-        refresh()
     }
 
-    private fun refresh() {
+    override fun refresh() {
         val r = AwakeService.defaultRotation(this)
         Tiles.set(qsTile, r != RotationMode.SYSTEM, r.label)
     }
 }
 
 /** Quick Settings tile: Eye presence (keep on while looking) on or off. */
-class EyesTileService : TileService() {
-    override fun onStartListening() { SettingsStore.init(this); refresh() }
-
+class EyesTileService : FollowingTile() {
     override fun onClick() {
         SettingsStore.init(this)
         val on = !SettingsStore.value.faceMode
+        // It needs the camera: without it, open Awake to ask rather than switch on something that can't work.
+        if (on && !hasCamera()) { openApp(MainActivity.ASK_EYES); return }
         SettingsStore.update { it.copy(faceMode = on) }
         AwakeService.sync(this)
-        refresh()
     }
 
-    private fun refresh() {
+    override fun refresh() {
         val on = SettingsStore.value.faceMode
-        Tiles.set(qsTile, on, if (on) "Watching" else "Off")
+        val cam = hasCamera()
+        Tiles.set(qsTile, on && cam, if (!on) "Off" else if (cam) "Watching" else "Needs camera")
     }
 }
 

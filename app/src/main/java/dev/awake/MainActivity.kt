@@ -53,12 +53,30 @@ class MainActivity : ComponentActivity() {
     companion object {
         /** Awake is on screen: the service runs sensors that only feed what the tabs show. */
         @Volatile var visible = false
+
+        /** Extra on the launch intent: a permission to ask for as the app opens (from a tile or the widget). */
+        const val EXTRA_ASK = "ask"
+        /** Ask for the camera, then switch Eye presence on. */
+        const val ASK_EYES = "eyes"
     }
+
+    /** What a tile or the widget asked for when it opened the app; handled once by the UI. */
+    private var ask by mutableStateOf<String?>(null)
 
     override fun onCreate(savedInstanceState: Bundle?) {
         enableEdgeToEdge()
         super.onCreate(savedInstanceState)
+        if (savedInstanceState == null) takeAsk(intent)
         setContent { AwakeTheme { AwakeUi() } }
+    }
+
+    override fun onNewIntent(intent: Intent) {
+        super.onNewIntent(intent)
+        takeAsk(intent)
+    }
+
+    private fun takeAsk(i: Intent?) {
+        i?.getStringExtra(EXTRA_ASK)?.let { ask = it; i.removeExtra(EXTRA_ASK) }
     }
 
     override fun onResume() {
@@ -91,8 +109,17 @@ class MainActivity : ComponentActivity() {
         LaunchedEffect(settings) { AwakeService.sync(this@MainActivity) }
 
         var afterCamera by remember { mutableStateOf<(() -> Unit)?>(null) }
+        var cameraAskedAt by remember { mutableLongStateOf(0L) }
         val cameraLauncher = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { ok ->
             if (ok) afterCamera?.invoke()
+            else if (android.os.SystemClock.elapsedRealtime() - cameraAskedAt < 400 &&
+                !shouldShowRequestPermissionRationale(Manifest.permission.CAMERA)
+            ) {
+                // Refused for good earlier, so Android answered without showing anything: open the app's settings.
+                runCatching {
+                    startActivity(Intent(SysSettings.ACTION_APPLICATION_DETAILS_SETTINGS, Uri.parse("package:$packageName")))
+                }
+            }
             afterCamera = null
             resumes++
         }
@@ -111,7 +138,11 @@ class MainActivity : ComponentActivity() {
                 },
                 askCamera = { then ->
                     if (has(Manifest.permission.CAMERA)) then()
-                    else { afterCamera = then; cameraLauncher.launch(Manifest.permission.CAMERA) }
+                    else {
+                        afterCamera = then
+                        cameraAskedAt = android.os.SystemClock.elapsedRealtime()
+                        cameraLauncher.launch(Manifest.permission.CAMERA)
+                    }
                 },
                 askNotifications = {
                     if (Build.VERSION.SDK_INT >= 33) notifLauncher.launch(Manifest.permission.POST_NOTIFICATIONS)
@@ -127,6 +158,15 @@ class MainActivity : ComponentActivity() {
                     startActivity(Intent(SysSettings.ACTION_MANAGE_WRITE_SETTINGS, Uri.parse("package:$packageName")))
                 },
             )
+        }
+
+        // A tile or the widget opened the app to ask for a permission: show the tab and ask.
+        LaunchedEffect(ask) {
+            if (ask == ASK_EYES) {
+                ask = null
+                pager.scrollToPage(Tab.Eyes.ordinal)
+                perms.askCamera { SettingsStore.update { it.copy(faceMode = true) } }
+            }
         }
 
         // Ask for notifications once, the first time anything is switched on.

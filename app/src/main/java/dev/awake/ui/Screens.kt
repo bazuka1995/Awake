@@ -106,11 +106,18 @@ fun LiveCard(lines: List<LiveLine>) {
 
 // ---------- What each tab's "Right now" card says ----------
 
-private fun eyeLines(s: Settings, st: Status): List<LiveLine> {
+/** Settings as the service applies them right now: the running schedules' changes folded in, as AwakeService does. */
+private fun Settings.effective(st: Status): Settings =
+    if (st.activeScheduleIds.isEmpty()) this
+    else schedules.filter { it.id in st.activeScheduleIds }.fold(this) { acc, sc -> acc.with(sc.changes) }
+
+private fun eyeLines(base: Settings, st: Status): List<LiveLine> {
     if (!st.running) return emptyList()
+    val s = base.effective(st)
     return buildList {
-        add(LiveLine(if (s.keepOn) Icons.Rounded.Lightbulb else Icons.Outlined.Lightbulb,
-            if (s.keepOn) "Keep-on button is on" + (st.timerLeftSec?.let { " · %d:%02d left".format(it / 60, it % 60) } ?: "")
+        // The button itself, whatever a schedule does on top.
+        add(LiveLine(if (base.keepOn) Icons.Rounded.Lightbulb else Icons.Outlined.Lightbulb,
+            if (base.keepOn) "Keep-on button is on" + (st.timerLeftSec?.let { " · %d:%02d left".format(it / 60, it % 60) } ?: "")
             else "Keep-on button is off"))
         if (s.faceMode) {
             val seen = st.faceSecondsAgo
@@ -119,7 +126,7 @@ private fun eyeLines(s: Settings, st: Status): List<LiveLine> {
                 st.dark -> "Too dark to see you" + if (s.darkFallback) ", using Hand presence instead" else ""
                 seen == null -> "Haven't seen your face yet"
                 seen < 2 -> "You're looking" + if (st.eyesOpen == false) " (eyes closed)" else ""
-                seen < s.faceGraceSec -> "Last saw you $seen s ago · stays on for ${s.faceGraceSec - seen} s more"
+                st.faceHoldSec != null -> "Last saw you $seen s ago · stays on for ${st.faceHoldSec} s more"
                 else -> "Last saw you $seen s ago · no longer keeping on"
             }))
             add(LiveLine(Icons.Rounded.Schedule, when {
@@ -141,8 +148,9 @@ private fun eyeLines(s: Settings, st: Status): List<LiveLine> {
     }
 }
 
-private fun handLines(s: Settings, st: Status): List<LiveLine> {
+private fun handLines(base: Settings, st: Status): List<LiveLine> {
     if (!st.running) return emptyList()
+    val s = base.effective(st)
     if (!s.tiltMode && !s.heldMode && !(s.faceMode && s.darkFallback)) return listOf(LiveLine(Icons.Rounded.DoNotTouch, "Hand presence is off"))
     val t = st.tiltDeg ?: return listOf(LiveLine(Icons.Rounded.Sensors, "Waiting for sensors (screen must be on)"))
     return buildList {
@@ -185,18 +193,19 @@ private fun screenWords(label: String) = when (label) {
     else -> label.lowercase()
 }
 
-private fun rotateLines(s: Settings, st: Status): List<LiveLine> {
+private fun rotateLines(base: Settings, st: Status): List<LiveLine> {
     if (!st.running) return emptyList()
+    val s = base.effective(st)
     val up = st.phoneUpAngle
     val flat = st.phoneFlat
     val screen = screenWords(st.orientationLabel)
     return buildList {
-        val source = if (st.appRuleActive && st.foregroundLabel != null)
+        val source = if (st.ruleRotation && st.foregroundLabel != null)
             "from ${st.foregroundLabel} (${s.ruleSource(st.foregroundApp!!)})" else if (st.unfolded && s.unfoldedRotation != null) "inner screen" else "your default"
         add(LiveLine(Icons.Rounded.ScreenRotation, "${st.rotationMode.label}, $source"))
         st.rotationHandsOffSec?.let { add(LiveLine(Icons.Rounded.PanTool,
             "You changed rotation yourself, so Awake is leaving it to you for " + (if (it >= 60) "${(it + 59) / 60} more min" else "$it more s"))) }
-        if (st.unfolded && s.unfoldedRotation != null && !st.appRuleActive) add(LiveLine(Icons.Rounded.MenuBook, "Unfolded: using the inner-screen setting"))
+        if (st.unfolded && s.unfoldedRotation != null && !st.ruleRotation) add(LiveLine(Icons.Rounded.MenuBook, "Unfolded: using the inner-screen setting"))
         when (st.rotationMode) {
             RotationMode.SYSTEM -> add(LiveLine(Icons.Rounded.PhoneAndroid,
                 "Awake isn't touching rotation; Android's own auto-rotate setting is in charge."))
@@ -359,8 +368,10 @@ fun EyesScreen(s: Settings, status: Status, perms: Perms) = Page("Eye presence",
     })
     SettingsGroup("Looking at the screen", buildList {
         add {
-            SwitchRow("Keep on while I'm looking", "Checks the front camera every few seconds for your face",
-                s.faceMode && perms.camera, { v ->
+            SwitchRow("Keep on while I'm looking",
+                if (s.faceMode && !perms.camera) "No camera access, so it can't check. Switch off and on again to allow it"
+                else "Checks the front camera every few seconds for your face",
+                s.faceMode, { v ->
                     if (v) perms.askCamera { SettingsStore.update { it.copy(faceMode = true) } }
                     else SettingsStore.update { it.copy(faceMode = false) }
                 }, Icons.Rounded.Face)
@@ -628,7 +639,7 @@ fun AppSettingsScreen(s: Settings, status: Status, perms: Perms) = Page("Setting
                 s.notifDetails, { v -> SettingsStore.update { it.copy(notifDetails = v) } }, Icons.Rounded.Subject)
         },
         {
-            SwitchRow("Show buttons", "Caffeinate, Rotate and All off; just Turn off while Caffeinate is on",
+            SwitchRow("Show buttons", "Caffeinate, Rotate and All off. While Caffeinate is on: No limit, 30 min and 1 hour (tap the notification to turn it off)",
                 s.notifButtons, { v -> SettingsStore.update { it.copy(notifButtons = v) } }, Icons.Rounded.SmartButton)
         },
         {

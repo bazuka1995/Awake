@@ -23,6 +23,8 @@ class TiltWatcher(context: Context) : SensorEventListener {
         const val TURN_RAD_S = 0.8f
         /** Share of a second's readings above the threshold that counts as held (a hand: most; a desk bump: a few). */
         const val HELD_SHARE = 0.3f
+        /** Degrees past the 45° line before the down edge changes. */
+        const val EDGE_MARGIN = 15
     }
 
     private val sm = context.getSystemService(SensorManager::class.java)
@@ -155,8 +157,14 @@ class TiltWatcher(context: Context) : SensorEventListener {
         if (deg in 35..145) {
             val a = Math.toDegrees(kotlin.math.atan2(x.toDouble(), y.toDouble())).let { if (it < 0) it + 360 else it }
             val e = (((a + 45) % 360) / 90).toInt()
-            if (downEdge != null && e != downEdge) lastTurnAt = SystemClock.elapsedRealtime()
-            downEdge = e
+            val cur = downEdge
+            // Change only once well past the 45° line (like Android's own auto-rotate): a phone held near a diagonal
+            // doesn't flip back and forth with every tremble.
+            val off = if (cur == null) 0.0 else abs(((a - cur * 90 + 540) % 360) - 180)
+            if (cur == null || (e != cur && off > 45 + EDGE_MARGIN)) {
+                if (cur != null) lastTurnAt = SystemClock.elapsedRealtime()
+                downEdge = e
+            }
         }
     }
 

@@ -69,6 +69,7 @@ class ScreenController(private val context: Context) {
     private val saved = context.getSharedPreferences("awake_rotation", Context.MODE_PRIVATE)
 
     private val writeAllowed = Cached(5_000) { SysSettings.System.canWrite(context) }
+    fun invalidatePermissions() { overlayAllowed.invalidate(); writeAllowed.invalidate() }
     val canWriteSettings get() = writeAllowed.get()
 
     companion object {
@@ -254,4 +255,7 @@ internal class Cached<T>(private val ttlMs: Long, private val read: () -> T) {
         if (!has || now - at >= ttlMs) { value = read(); at = now; has = true }
         return value as T
     }
+
+    /** Read afresh next time (e.g. after coming back from a permission screen). */
+    fun invalidate() { has = false }
 }

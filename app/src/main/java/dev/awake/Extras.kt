@@ -169,7 +169,10 @@ object Sun {
 
 enum class LogKind { ON, OFF, WARN, ROTATE, APP, SLEEP, SCHEDULE, INFO }
 
-data class LogEntry(val at: Long, val kind: LogKind, val text: String)
+/** [id]: for the History list only, so rows keep their place as entries arrive; not saved. */
+data class LogEntry(val at: Long, val kind: LogKind, val text: String, val id: Long = logIds.getAndIncrement())
+
+private val logIds = java.util.concurrent.atomic.AtomicLong()
 
 /** "Why did my screen turn off?": the last few hundred decisions, kept across restarts. */
 object EventLog {

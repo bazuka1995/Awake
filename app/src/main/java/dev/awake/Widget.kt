@@ -1,6 +1,9 @@
 package dev.awake
 
+import android.Manifest
 import android.content.Context
+import android.content.Intent
+import android.content.pm.PackageManager
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
@@ -12,6 +15,7 @@ import androidx.glance.GlanceModifier
 import androidx.glance.GlanceTheme
 import androidx.glance.Image
 import androidx.glance.ImageProvider
+import androidx.glance.LocalContext
 import androidx.glance.LocalSize
 import androidx.glance.action.ActionParameters
 import androidx.glance.action.clickable
@@ -20,6 +24,7 @@ import androidx.glance.appwidget.GlanceAppWidgetReceiver
 import androidx.glance.appwidget.SizeMode
 import androidx.glance.appwidget.action.ActionCallback
 import androidx.glance.appwidget.action.actionRunCallback
+import androidx.glance.appwidget.action.actionStartActivity as startActivityWith
 import androidx.glance.action.actionStartActivity
 import androidx.glance.appwidget.cornerRadius
 import androidx.glance.appwidget.provideContent
@@ -57,9 +62,9 @@ class AwakeWidget : GlanceAppWidget() {
     override suspend fun provideGlance(context: Context, id: GlanceId) {
         SettingsStore.init(context)
         // Only what the widget shows, so it redraws when that changes and not every second with the sensors.
-        val model = combine(SettingsStore.flow, StatusStore.flow, ::widgetModel).distinctUntilChanged()
+        val model = combine(SettingsStore.flow, StatusStore.flow) { s, st -> widgetModel(context, s, st) }.distinctUntilChanged()
         provideContent {
-            val m by model.collectAsState(widgetModel(SettingsStore.value, StatusStore.flow.value))
+            val m by model.collectAsState(widgetModel(context, SettingsStore.value, StatusStore.flow.value))
             GlanceTheme { Content(m) }
         }
     }
@@ -81,14 +86,20 @@ private data class WidgetModel(
     val faceShort: String?,
     val keepOn: Boolean,
     val eyes: Boolean,
+    /** The Eyes button opens the app to ask for the camera instead of switching on something that can't work. */
+    val eyesNeedCamera: Boolean,
     val rotation: RotationMode,
 )
 
-private fun widgetModel(s: Settings, st: Status): WidgetModel {
+private fun hasCamera(context: Context) =
+    context.checkSelfPermission(Manifest.permission.CAMERA) == PackageManager.PERMISSION_GRANTED
+
+private fun widgetModel(context: Context, s: Settings, st: Status): WidgetModel {
     val awake = st.running && st.awake
     val usesFace = s.faceMode || st.rotationMode == RotationMode.FACE
-    // To the minute, so it doesn't change every second.
-    val lastSeen = st.faceSecondsAgo?.let {
+    // To the minute, so it doesn't change every second; within the last minute it says "just now".
+    val justNow = st.faceSecondsAgo != null && st.faceSecondsAgo < 60
+    val lastSeen = st.faceSecondsAgo?.takeIf { !justNow }?.let {
         DateFormat.getTimeInstance(DateFormat.SHORT).format(Date((System.currentTimeMillis() - it * 1000L) / 60_000 * 60_000))
     }
     val checking = when {
@@ -115,22 +126,23 @@ private fun widgetModel(s: Settings, st: Status): WidgetModel {
         }.let { line ->
             line + when {
                 st.rotationMode == RotationMode.SYSTEM -> ""
-                st.appRuleActive && st.foregroundLabel != null -> " · ${st.foregroundLabel}"
+                st.ruleRotation && st.foregroundLabel != null -> " · ${st.foregroundLabel}"
                 st.unfolded && s.unfoldedRotation != null -> " · inner screen"
                 else -> ""
             }
         },
         faceLine = if (!st.running || !usesFace) null
-            else (lastSeen?.let { "Saw you at $it" } ?: "Haven't seen you yet") + " · $checking",
+            else (if (justNow) "Saw you just now" else lastSeen?.let { "Saw you at $it" } ?: "Haven't seen you yet") + " · $checking",
         rotationShort = if (!st.running) null else when (st.rotationMode) {
             RotationMode.SYSTEM -> "System"
             RotationMode.AUTO -> "Auto-rotate"
             RotationMode.PORTRAIT -> "Portrait"
             RotationMode.FACE -> st.orientationLabel
         },
-        faceShort = if (!st.running || !usesFace) null else lastSeen?.let { "Saw you $it" } ?: "Not seen yet",
+        faceShort = if (!st.running || !usesFace) null else if (justNow) "Saw you now" else lastSeen?.let { "Saw you $it" } ?: "Not seen yet",
         keepOn = s.keepOn,
         eyes = s.faceMode,
+        eyesNeedCamera = !s.faceMode && !hasCamera(context),
         rotation = (if (st.unfolded) s.unfoldedRotation else null) ?: s.rotation,
     )
 }
@@ -176,7 +188,8 @@ private fun Content(m: WidgetModel) {
             Row(GlanceModifier.fillMaxWidth()) {
                 WidgetButton(R.drawable.ic_bulb, if (wide) "Keep on" else null, m.keepOn, actionRunCallback<ToggleKeepOn>(), GlanceModifier.defaultWeight())
                 Spacer(GlanceModifier.width(6.dp))
-                WidgetButton(R.drawable.ic_face, if (wide) "Eyes" else null, m.eyes, actionRunCallback<ToggleEyes>(), GlanceModifier.defaultWeight())
+                val eyesAction = if (m.eyesNeedCamera) startActivityWith(askCameraIntent(LocalContext.current)) else actionRunCallback<ToggleEyes>()
+                WidgetButton(R.drawable.ic_face, if (wide) "Eyes" else null, m.eyes, eyesAction, GlanceModifier.defaultWeight())
                 Spacer(GlanceModifier.width(6.dp))
                 WidgetButton(R.drawable.ic_rotate, if (wide) when (m.rotation) { RotationMode.SYSTEM -> "System"; RotationMode.AUTO -> "Auto"; RotationMode.PORTRAIT -> "Portrait"; RotationMode.FACE -> "Face" } else null,
                     m.rotation != RotationMode.SYSTEM, actionRunCallback<CycleRotation>(), GlanceModifier.defaultWeight())
@@ -211,9 +224,12 @@ private fun WidgetButton(icon: Int, label: String?, on: Boolean, action: android
     }
 }
 
+/** Opens Awake on the Eyes tab and asks for the camera; Eye presence goes on once it's allowed. */
+private fun askCameraIntent(context: Context) =
+    Intent(context, MainActivity::class.java).putExtra(MainActivity.EXTRA_ASK, MainActivity.ASK_EYES)
+
 private suspend fun afterChange(context: Context) {
     AwakeService.sync(context)
-    Tiles.refreshAll(context)
     AwakeWidget.refresh(context)
 }
 
@@ -228,7 +244,14 @@ class ToggleKeepOn : ActionCallback {
 class ToggleEyes : ActionCallback {
     override suspend fun onAction(context: Context, glanceId: GlanceId, parameters: ActionParameters) {
         SettingsStore.init(context)
-        SettingsStore.update { it.copy(faceMode = !it.faceMode) }
+        val on = !SettingsStore.value.faceMode
+        if (on && !hasCamera(context)) {
+            // The widget hadn't caught up with the permission: ask in the app rather than switch on a blind check.
+            runCatching { context.startActivity(askCameraIntent(context).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)) }
+            AwakeWidget.refresh(context)
+            return
+        }
+        SettingsStore.update { it.copy(faceMode = on) }
         afterChange(context)
     }
 }

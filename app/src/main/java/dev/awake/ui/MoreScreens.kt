@@ -11,6 +11,8 @@ import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.rememberLazyListState
+import androidx.lifecycle.compose.LifecycleStartEffect
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -81,6 +83,11 @@ fun HistorySheet(onDismiss: () -> Unit) {
     val clipboard = androidx.compose.ui.platform.LocalClipboardManager.current
     val context = androidx.compose.ui.platform.LocalContext.current
     val day = remember { DateFormat.getDateInstance(DateFormat.MEDIUM) }
+    // Newest first: stay at the top as entries arrive, unless you've scrolled down to read.
+    val list = rememberLazyListState()
+    val newest = shown.firstOrNull()?.id
+    LaunchedEffect(newest) { if (list.firstVisibleItemIndex <= 2) list.scrollToItem(0) }
+    LaunchedEffect(onlyOff) { list.scrollToItem(0) }
     ModalBottomSheet(onDismissRequest = onDismiss) {
         Row(Modifier.padding(horizontal = 24.dp), verticalAlignment = Alignment.CenterVertically) {
             Text("History", style = MaterialTheme.typography.headlineSmall, modifier = Modifier.weight(1f))
@@ -101,18 +108,18 @@ fun HistorySheet(onDismiss: () -> Unit) {
             Text("Nothing yet. Decisions show up here as they happen.", style = MaterialTheme.typography.bodyMedium,
                 color = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.padding(24.dp))
         }
-        LazyColumn(contentPadding = PaddingValues(start = 16.dp, end = 16.dp, bottom = 32.dp)) {
+        LazyColumn(state = list, contentPadding = PaddingValues(start = 16.dp, end = 16.dp, bottom = 32.dp)) {
             var lastDay = ""
-            shown.forEachIndexed { i, e ->
+            shown.forEach { e ->
                 val d = day.format(Date(e.at))
                 if (d != lastDay) {
                     lastDay = d
-                    item(key = "day$i") {
+                    item(key = "day$d") {
                         Text(d, style = MaterialTheme.typography.titleSmall, color = MaterialTheme.colorScheme.primary,
                             modifier = Modifier.padding(start = 8.dp, top = 16.dp, bottom = 4.dp))
                     }
                 }
-                item(key = "e$i${e.at}") {
+                item(key = e.id) {
                 Row(Modifier.padding(8.dp), horizontalArrangement = Arrangement.spacedBy(12.dp)) {
                     Icon(e.kind.icon(), null, Modifier.size(20.dp), tint = when (e.kind) {
                         LogKind.OFF, LogKind.SLEEP -> MaterialTheme.colorScheme.error
@@ -153,9 +160,10 @@ fun WarnGroup(s: Settings) = SettingsGroup("Before sleeping", buildList {
 fun AsleepGroup(s: Settings, perms: Perms) = SettingsGroup("Falling asleep", buildList {
     add {
         SwitchRow("Pause when I fall asleep",
+            if (s.asleepMode && !perms.camera) "No camera access, so it can't check. Switch off and on again to allow it" else
             "While something plays and you're holding the phone, checks your eyes. If they stay closed, it pauses playback and lets the screen sleep. " +
                 "Never with the phone resting on a table or bedside, or with the screen off.",
-            s.asleepMode && perms.camera, { v ->
+            s.asleepMode, { v ->
                 if (v) perms.askCamera { SettingsStore.update { it.copy(asleepMode = true) } }
                 else SettingsStore.update { it.copy(asleepMode = false) }
             }, Icons.Rounded.Hotel)
@@ -253,7 +261,8 @@ private fun TriggerEditor(label: String, t: Trigger, allowAsleep: Boolean, onCha
         Spacer(Modifier.height(8.dp))
         val kinds = TriggerKind.entries.filter { allowAsleep || it != TriggerKind.ASLEEP }
         ChoiceGroup(kinds.map { it to it.label }, t.kind, { k ->
-            onChange(Trigger(k, when (k) { TriggerKind.TIME -> if (t.kind == TriggerKind.TIME) t.minutes else 22 * 60; else -> 0 }))
+            // Tapping the one already chosen keeps its time or offset.
+            if (k != t.kind) onChange(Trigger(k, if (k == TriggerKind.TIME) 22 * 60 else 0))
         })
         when (t.kind) {
             TriggerKind.TIME -> OutlinedButton(onClick = { pickTime = true }, Modifier.padding(top = 8.dp)) {
@@ -348,9 +357,12 @@ internal fun ScheduleSheet(initial: Schedule, s: Settings, onDismiss: () -> Unit
 private fun LocationRow(s: Settings) {
     val context = LocalContext.current
     var failed by remember { mutableStateOf(false) }
-    fun fetch() = lastLocation(context) { loc ->
-        if (loc == null) failed = true
-        else SettingsStore.update { it.copy(lat = loc.latitude, lon = loc.longitude) }
+    fun fetch() {
+        failed = false
+        lastLocation(context) { loc ->
+            if (loc == null) failed = true
+            else SettingsStore.update { it.copy(lat = loc.latitude, lon = loc.longitude) }
+        }
     }
     val launcher = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { ok -> if (ok) fetch() else failed = true }
     val (rise, set) = Sun.times(Calendar.getInstance(), s.lat, s.lon)
@@ -403,10 +415,14 @@ private const val WIZ_SAMPLE_MS = 6_000L
 fun CalibrationWizard(s: Settings, onDismiss: () -> Unit) {
     val context = LocalContext.current
     val tilt = remember { TiltWatcher(context) }
-    DisposableEffect(Unit) { tilt.start(); onDispose { tilt.stop() } }
     var step by remember { mutableIntStateOf(0) }
     var running by remember { mutableStateOf(false) }
     var progress by remember { mutableFloatStateOf(0f) }
+    // Sensors only while the app is in front; leaving mid-step cancels it, so Start measures afresh.
+    LifecycleStartEffect(Unit) {
+        tilt.start()
+        onStopOrDispose { tilt.stop(); running = false; progress = 0f }
+    }
     val motion = remember { List(3) { mutableListOf<Float>() } }
     val tilts = remember { List(3) { mutableListOf<Int>() } }
 

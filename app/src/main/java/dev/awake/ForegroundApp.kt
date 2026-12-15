@@ -27,6 +27,7 @@ class ForegroundApp(private val context: Context) {
         mode == AppOpsManager.MODE_ALLOWED
     }
     val permitted: Boolean get() = allowed.get()
+    fun invalidate() = allowed.invalidate()
 
     fun poll(): String? {
         if (!permitted) { current = null; return null }
