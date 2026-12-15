@@ -77,6 +77,8 @@ class FaceWatcher(private val context: Context, private val onResult: (FaceResul
     /** Which way the face most likely points (the way the phone is held), to search first. */
     @Volatile private var hint: Int? = null
     @Volatile private var sweptAll = false
+    /** This look found a face with the eyes read as closed; kept while the other frames try for an open reading. */
+    @Volatile private var closedResult: FaceResult? = null
 
     private var provider: ProcessCameraProvider? = null
     private var bound = false
@@ -134,6 +136,7 @@ class FaceWatcher(private val context: Context, private val onResult: (FaceResul
         needEyes = eyes
         this.hint = hint
         sweptAll = false
+        closedResult = null
         frames = 0
         darkFrames = 0
         brightest = 0
@@ -145,6 +148,8 @@ class FaceWatcher(private val context: Context, private val onResult: (FaceResul
     }
 
     private val timeout = Runnable {
+        // Ran out of time with a closed-eye sighting in hand: that's the answer.
+        closedResult?.let { finish(it); return@Runnable }
         // No frame got as far as being looked at: the camera never delivered (busy, or not allowed). That isn't darkness.
         val analysed = frames > SKIP_FRAMES
         finish(FaceResult(false, false, lastExtra, tooDark = analysed && brightest < DARK_LUMA, brightness = brightest,
@@ -202,10 +207,13 @@ class FaceWatcher(private val context: Context, private val onResult: (FaceResul
                 return
             }
             val detector = if (needEyes) eyeDetector else plainDetector
-            // First analysed frame: all four directions (a face can be sideways, lying on your side). After that, only
-            // the last direction found and the way the phone is held: a miss costs far fewer detector runs.
+            // All four directions (a face can be sideways, lying on your side) on the first analysed frame, and on every
+            // frame while the phone's position gives no hint (flat, on a stand): the last direction it saw you in may be
+            // from how you held it before. With a hint, the frames in between try only it and the last direction found.
+            val lastFrame = frames >= SKIP_FRAMES + MAX_FRAMES
             val full = listOf(lastExtra) + listOf(0, 90, 270, 180).filter { it != lastExtra }
-            val order = if (!sweptAll) full.also { sweptAll = true } else listOfNotNull(lastExtra, hint).distinct()
+            val order = if (!sweptAll || hint == null || lastFrame) full.also { sweptAll = true }
+                else listOfNotNull(lastExtra, hint).distinct()
             for (extra in order) {
                 val image = InputImage.fromMediaImage(media, (base + extra) % 360)
                 val faces = Tasks.await(detector.process(image))
@@ -222,10 +230,15 @@ class FaceWatcher(private val context: Context, private val onResult: (FaceResul
                 // The detector also finds faces tilted up to ~45°, so a head halfway between two directions can match
                 // either. Its own tilt estimate says how far off it is; past [SURE_ROLL] the direction is a guess.
                 val sure = abs(face.headEulerAngleZ) < SURE_ROLL
-                finish(FaceResult(true, eyesOpen, extra, brightness = brightest, headSure = sure, eyesChecked = eyes.isNotEmpty()))
+                val result = FaceResult(true, eyesOpen, extra, brightness = brightest, headSure = sure, eyesChecked = eyes.isNotEmpty())
+                // Eyes read as closed (a blink, or looking down at a phone lying flat): try the look's other frames for
+                // an open reading before saying so. Falling asleep still gets "closed" when every frame agrees.
+                if (!eyesOpen && !lastFrame) { closedResult = result; return }
+                finish(result)
                 return
             }
-            if (frames >= SKIP_FRAMES + MAX_FRAMES) {
+            if (lastFrame) {
+                closedResult?.let { finish(it); return }
                 Log.d(TAG, "no face, brightest frame $brightest")
                 finish(FaceResult(false, false, lastExtra, tooDark = brightest < DARK_LUMA, brightness = brightest))
             }
