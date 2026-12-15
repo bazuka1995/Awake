@@ -106,6 +106,11 @@ class AwakeService : LifecycleService() {
     private var rearmWarning = false
     // Falling asleep.
     private var eyesClosedSince = 0L
+    /** Closed-eye checks in a row while holding the phone; the countdown starts at the second (a blink can't start it). */
+    private var closedStreak = 0
+    private var firstClosedAt = 0L
+    /** Held in a hand right now (not resting on a table or bedside), from the last evaluate. */
+    private var inHand = false
     /** After pausing for sleep: keep nothing on until the screen goes off or you touch it. */
     private var asleepHold = false
     private var lastAsleepAt = 0L
@@ -300,8 +305,16 @@ class AwakeService : LifecycleService() {
         }
         // Falling asleep: time how long the eyes stay shut. Not seeing the face (phone fell over) keeps the count going.
         if (r.found) {
-            if (r.eyesOpen) { eyesClosedSince = 0; asleepHold = false }
-            else if (eyesClosedSince == 0L) eyesClosedSince = now
+            if (r.eyesOpen) { eyesClosedSince = 0; closedStreak = 0; asleepHold = false }
+            else if (eyesClosedSince == 0L) {
+                // Only while holding the phone: eyes closed with it on the bedside (listening to music) doesn't count.
+                if (inHand) {
+                    if (closedStreak == 0) firstClosedAt = now
+                    if (++closedStreak >= 2) eyesClosedSince = firstClosedAt
+                } else closedStreak = 0
+            }
+        } else if (eyesClosedSince == 0L) {
+            closedStreak = 0 // not seen: a single closed-eye check before this doesn't carry on
         }
         // Still there after a warning was cancelled by a look: keep it going.
         if (r.found && (r.eyesOpen || !settings.requireEyesOpen) && now < lookedUntil) lookedUntil = now + maxOf(settings.faceGraceSec, 10) * 1000L
@@ -384,7 +397,7 @@ class AwakeService : LifecycleService() {
         val useFace = s.faceMode || rotationMode == RotationMode.FACE
         // The light sensor rides along with the motion sensors; face features want it to skip pointless dark looks.
         // Also while controlling rotation, so the Rotate tab can say which way the phone is turned.
-        if (screenOn && (watchMotion || useFace || rotationMode != RotationMode.SYSTEM)) tilt.start() else tilt.stop()
+        if (screenOn && (watchMotion || useFace || s.asleepMode || rotationMode != RotationMode.SYSTEM)) tilt.start() else tilt.stop()
         tilt.threshold = s.motionThreshold
 
         val t = tilt.tilt
@@ -424,7 +437,8 @@ class AwakeService : LifecycleService() {
         // Falling asleep: eyes shut long enough while something plays = pause it and let the screen sleep.
         val mediaPlaying = getSystemService(AudioManager::class.java).isMusicActive
         val asleepWatch = s.asleepMode && screenOn && (mediaPlaying || activeSchedules.any { it.end.kind == TriggerKind.ASLEEP })
-        if (!asleepWatch) eyesClosedSince = 0
+        inHand = t != null && !resting
+        if (!asleepWatch) { eyesClosedSince = 0; closedStreak = 0 }
         val closedSec = if (eyesClosedSince > 0) ((now - eyesClosedSince) / 1000).toInt() else 0
         if (asleepWatch && eyesClosedSince > 0 && closedSec >= s.asleepSec) {
             if (mediaPlaying) pauseMedia()
@@ -576,6 +590,8 @@ class AwakeService : LifecycleService() {
                 asleepHold -> "Fell asleep: playback paused, screen left to sleep"
                 !asleepWatch -> "Waiting for something to play"
                 eyesClosedSince > 0 -> "Eyes closed ${closedSec}s (pausing at ${s.asleepSec}s)"
+                !inHand -> "Phone is resting, not in your hand: not watching for sleep"
+                closedStreak > 0 -> "Eyes closed once, checking again"
                 else -> "Watching: eyes open"
             },
             unfolded = isUnfolded,

@@ -144,7 +144,8 @@ fun WarnGroup(s: Settings) = SettingsGroup("Before sleeping", buildList {
 fun AsleepGroup(s: Settings, perms: Perms) = SettingsGroup("Falling asleep", buildList {
     add {
         SwitchRow("Pause when I fall asleep",
-            "While a video or music plays, checks your eyes. If they stay closed, it pauses playback and lets the screen sleep.",
+            "While something plays and you're holding the phone, checks your eyes. If they stay closed, it pauses playback and lets the screen sleep. " +
+                "Never with the phone resting on a table or bedside, or with the screen off.",
             s.asleepMode && perms.camera, { v ->
                 if (v) perms.askCamera { SettingsStore.update { it.copy(asleepMode = true) } }
                 else SettingsStore.update { it.copy(asleepMode = false) }
