@@ -501,3 +501,39 @@ fun CalibrationWizard(s: Settings, onDismiss: () -> Unit) {
         dismissButton = { TextButton(onDismiss) { Text("Cancel") } },
     )
 }
+
+// ===================== Settings: automation =====================
+
+private const val AutomationHelp = """Send an intent (broadcast) with action
+dev.awake.COMMAND
+and any of these extras:
+
+keep_on: true, false or toggle
+timer: minutes, used with keep_on
+rotation: system, auto, portrait or face
+eyes, hand, angle, asleep, charging, schedules, app_rules: true, false or toggle
+all_off: anything
+
+Awake broadcasts dev.awake.STATE when what keeps the screen on changes, with extras awake (true or false), reasons, rotation and app. Use it as an "Intent received" trigger."""
+
+@Composable
+fun AutomationGroup() {
+    var open by remember { mutableStateOf(false) }
+    val clipboard = androidx.compose.ui.platform.LocalClipboardManager.current
+    SettingsGroup("Automation", listOf {
+        ActionRow("MacroDroid and Tasker", "Control Awake from your macros, and react when the screen is kept on",
+            Icons.Rounded.SmartToy, { Icon(if (open) Icons.Rounded.ExpandLess else Icons.Rounded.ExpandMore, null) }) { open = !open }
+    })
+    if (open) {
+        Surface(color = MaterialTheme.colorScheme.surfaceContainerHigh, shape = RoundedCornerShape(24.dp),
+            modifier = Modifier.padding(horizontal = 16.dp).padding(top = 2.dp).fillMaxWidth()) {
+            Column(Modifier.padding(16.dp)) {
+                Text(AutomationHelp, style = MaterialTheme.typography.bodyMedium)
+                Row(Modifier.padding(top = 8.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    FilledTonalButton({ clipboard.setText(androidx.compose.ui.text.AnnotatedString("dev.awake.COMMAND")) }) { Text("Copy action") }
+                    OutlinedButton({ clipboard.setText(androidx.compose.ui.text.AnnotatedString("dev.awake.STATE")) }) { Text("Copy state action") }
+                }
+            }
+        }
+    }
+}

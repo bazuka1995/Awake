@@ -1,0 +1,136 @@
+package dev.awake
+
+import android.content.BroadcastReceiver
+import android.content.Context
+import android.content.Intent
+import android.os.Build
+import android.service.quicksettings.Tile
+import android.service.quicksettings.TileService
+
+/**
+ * Commands from MacroDroid, Tasker and the like: send a broadcast with action [ACTION] and any of these extras
+ * (true / false / toggle can be given as text or as a boolean):
+ *
+ *  - keep_on       true | false | toggle     the big keep-on button
+ *  - timer         minutes (0 = no timer)    used with keep_on
+ *  - rotation      system | auto | portrait | face
+ *  - eyes          true | false | toggle     keep on while looking
+ *  - hand          true | false | toggle     keep on while in your hand
+ *  - angle         true | false | toggle     keep on at certain angles
+ *  - asleep        true | false | toggle     pause when you fall asleep
+ *  - charging      true | false | toggle     keep on while charging
+ *  - schedules     true | false | toggle
+ *  - app_rules     true | false | toggle
+ *  - all_off       anything                  turn everything off
+ *
+ * Awake also broadcasts [STATE] whenever what keeps the screen on changes, with extras
+ * awake (boolean), reasons (text), rotation (system, auto, portrait or face) and app (package or empty).
+ */
+class CommandReceiver : BroadcastReceiver() {
+    companion object {
+        const val ACTION = "dev.awake.COMMAND"
+        const val STATE = "dev.awake.STATE"
+    }
+
+    override fun onReceive(context: Context, intent: Intent) {
+        if (intent.action != ACTION) return
+        SettingsStore.init(context)
+        EventLog.init(context)
+        val x = intent.extras ?: return
+
+        fun flag(key: String, current: Boolean): Boolean? {
+            if (!x.containsKey(key)) return null
+            return when (val v = x.get(key)) {
+                is Boolean -> v
+                else -> when (v?.toString()?.trim()?.lowercase()) {
+                    "true", "on", "1", "yes" -> true
+                    "false", "off", "0", "no" -> false
+                    "toggle", "" -> !current
+                    else -> null
+                }
+            }
+        }
+
+        if (x.containsKey("all_off")) {
+            SettingsStore.update { it.allOff() }
+            EventLog.add(LogKind.INFO, "Automation: everything off")
+            AwakeService.sync(context)
+            return
+        }
+        val before = SettingsStore.value
+        SettingsStore.update { s ->
+            var n = s
+            x.get("timer")?.toString()?.toIntOrNull()?.let { n = n.copy(timerMinutes = it.coerceAtLeast(0)) }
+            flag("keep_on", n.keepOn)?.let { on ->
+                n = n.copy(keepOn = on, timerEndsAt = if (on && n.timerMinutes > 0) System.currentTimeMillis() + n.timerMinutes * 60_000L else 0)
+            }
+            x.getString("rotation")?.let { r ->
+                RotationMode.entries.firstOrNull { it.name.equals(r.trim(), true) || it.label.equals(r.trim(), true) }
+                    ?.let { n = n.copy(rotation = it) }
+            }
+            flag("eyes", n.faceMode)?.let { n = n.copy(faceMode = it) }
+            flag("hand", n.heldMode)?.let { n = n.copy(heldMode = it) }
+            flag("angle", n.tiltMode)?.let { n = n.copy(tiltMode = it) }
+            flag("asleep", n.asleepMode)?.let { n = n.copy(asleepMode = it) }
+            flag("charging", n.whileCharging)?.let { n = n.copy(whileCharging = it) }
+            flag("schedules", n.schedulesOn)?.let { n = n.copy(schedulesOn = it) }
+            flag("app_rules", n.appRulesOn)?.let { n = n.copy(appRulesOn = it) }
+            n
+        }
+        if (SettingsStore.value != before) EventLog.add(LogKind.INFO, "Automation changed settings (" + x.keySet().joinToString() + ")")
+        AwakeService.sync(context)
+        Tiles.refreshAll(context)
+    }
+}
+
+object Tiles {
+    fun refreshAll(context: Context) {
+        listOf(AwakeTileService::class.java, RotationTileService::class.java, EyesTileService::class.java).forEach {
+            TileService.requestListeningState(context, android.content.ComponentName(context, it))
+        }
+    }
+
+    fun set(tile: Tile?, active: Boolean, subtitle: String) {
+        tile ?: return
+        tile.state = if (active) Tile.STATE_ACTIVE else Tile.STATE_INACTIVE
+        if (Build.VERSION.SDK_INT >= 29) tile.subtitle = subtitle
+        tile.updateTile()
+    }
+}
+
+/** Quick Settings tile: tap to go through System → Auto → Portrait → Follow face. */
+class RotationTileService : TileService() {
+    override fun onStartListening() { SettingsStore.init(this); refresh() }
+
+    override fun onClick() {
+        SettingsStore.init(this)
+        val cur = SettingsStore.value.rotation
+        val next = RotationMode.entries[(cur.ordinal + 1) % RotationMode.entries.size]
+        SettingsStore.update { it.copy(rotation = next) }
+        AwakeService.sync(this)
+        refresh()
+    }
+
+    private fun refresh() {
+        val r = SettingsStore.value.rotation
+        Tiles.set(qsTile, r != RotationMode.SYSTEM, r.label)
+    }
+}
+
+/** Quick Settings tile: Eye presence (keep on while looking) on or off. */
+class EyesTileService : TileService() {
+    override fun onStartListening() { SettingsStore.init(this); refresh() }
+
+    override fun onClick() {
+        SettingsStore.init(this)
+        val on = !SettingsStore.value.faceMode
+        SettingsStore.update { it.copy(faceMode = on) }
+        AwakeService.sync(this)
+        refresh()
+    }
+
+    private fun refresh() {
+        val on = SettingsStore.value.faceMode
+        Tiles.set(qsTile, on, if (on) "Watching" else "Off")
+    }
+}

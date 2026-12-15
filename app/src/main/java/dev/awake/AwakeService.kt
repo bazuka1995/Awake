@@ -67,7 +67,7 @@ class AwakeService : LifecycleService() {
                     // Android 12+ refuses to start it from the background; the app or tile will start it next time.
                 }
             }
-            TileService.requestListeningState(context, ComponentName(context, AwakeTileService::class.java))
+            Tiles.refreshAll(context)
         }
     }
 
@@ -118,6 +118,7 @@ class AwakeService : LifecycleService() {
     private var activeScheduleIds: Set<String> = emptySet()
     private var lastOrientation: Int? = null
     private var lastRulePkg: String? = null
+    private var lastStateKey: Any? = null
 
     private val receiver = object : BroadcastReceiver() {
         override fun onReceive(c: Context, i: Intent) {
@@ -209,7 +210,7 @@ class AwakeService : LifecycleService() {
         face.shutdown()
         screen.release()
         StatusStore.flow.value = Status(running = false)
-        TileService.requestListeningState(this, ComponentName(this, AwakeTileService::class.java))
+        Tiles.refreshAll(this)
         super.onDestroy()
     }
 
@@ -436,6 +437,15 @@ class AwakeService : LifecycleService() {
                 if (reasons.isEmpty()) lastOffWhy = " ($why)"
             }
             lastReasons = reasons
+        }
+        val stateKey = listOf(reasons.isNotEmpty(), reasons, rotationMode, pkg)
+        if (stateKey != lastStateKey) {
+            lastStateKey = stateKey
+            sendBroadcast(Intent(CommandReceiver.STATE)
+                .putExtra("awake", reasons.isNotEmpty())
+                .putExtra("reasons", reasons.joinToString(", "))
+                .putExtra("rotation", rotationMode.name.lowercase())
+                .putExtra("app", pkg ?: ""))
         }
 
         // Warn before sleeping: when the last reason ends, dim first; a touch or a look cancels.

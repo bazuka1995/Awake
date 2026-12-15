@@ -628,6 +628,7 @@ fun AppSettingsScreen(s: Settings, status: Status, perms: Perms) = Page("Setting
     ))
     SchedulesGroup(s, status)
     BatteryGroup(s, status)
+    AutomationGroup()
     var history by remember { mutableStateOf(false) }
     if (history) HistorySheet { history = false }
     SettingsGroup("History", listOf {
@@ -640,7 +641,7 @@ fun AppSettingsScreen(s: Settings, status: Status, perms: Perms) = Page("Setting
         }
     })
     Text(
-        "Tip: add the \"Stay awake\" tile to Quick Settings for one-tap keep-on.",
+        "Tip: Quick Settings has three Awake tiles: Stay awake, Rotation and Eye presence.",
         style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant,
         modifier = Modifier.padding(horizontal = 32.dp, vertical = 16.dp),
     )

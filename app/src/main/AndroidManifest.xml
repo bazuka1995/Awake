@@ -64,5 +64,39 @@
                 android:name="android.service.quicksettings.TOGGLEABLE_TILE"
                 android:value="true" />
         </service>
+
+        <service
+            android:name=".RotationTileService"
+            android:exported="true"
+            android:icon="@drawable/ic_rotate"
+            android:label="@string/tile_rotate"
+            android:permission="android.permission.BIND_QUICK_SETTINGS_TILE">
+            <intent-filter>
+                <action android:name="android.service.quicksettings.action.QS_TILE" />
+            </intent-filter>
+        </service>
+
+        <service
+            android:name=".EyesTileService"
+            android:exported="true"
+            android:icon="@drawable/ic_face"
+            android:label="@string/tile_eyes"
+            android:permission="android.permission.BIND_QUICK_SETTINGS_TILE">
+            <intent-filter>
+                <action android:name="android.service.quicksettings.action.QS_TILE" />
+            </intent-filter>
+            <meta-data
+                android:name="android.service.quicksettings.TOGGLEABLE_TILE"
+                android:value="true" />
+        </service>
+
+        <!-- Commands from MacroDroid, Tasker, etc. -->
+        <receiver
+            android:name=".CommandReceiver"
+            android:exported="true">
+            <intent-filter>
+                <action android:name="dev.awake.COMMAND" />
+            </intent-filter>
+        </receiver>
     </application>
 </manifest>
