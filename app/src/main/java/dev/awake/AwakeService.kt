@@ -663,7 +663,12 @@ class AwakeService : LifecycleService() {
             }
             val ended = prev - reasons.toSet()
             if (ended.isNotEmpty() && !asleepHold) {
-                val why = if (pocketed && overarching == null) "in a pocket or covered" else ended.joinToString { endedWhy(it, s, t, resting) }
+                val why = when {
+                    pocketed && overarching == null -> "in a pocket or covered"
+                    // The others didn't end: they step aside while Caffeinate (or a schedule or app rule) is in charge.
+                    overarching != null && overarching in reasons -> "$overarching takes over"
+                    else -> ended.joinToString { endedWhy(it, s, t, resting) }
+                }
                 EventLog.add(if (reasons.isEmpty()) LogKind.OFF else LogKind.INFO,
                     (if (reasons.isEmpty()) "Nothing keeping it on: " else "Stopped: ") + why)
                 if (reasons.isEmpty()) lastOffWhy = " ($why)"

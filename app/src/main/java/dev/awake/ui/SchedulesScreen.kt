@@ -83,7 +83,7 @@ private fun ScheduleFlow(sc: Schedule, active: Boolean, masterOn: Boolean, onEdi
             FlowStep(triggerIcon(sc.start.kind), "Starts", Scheduler.describe(sc.start) + " · " + daysText(sc.days), line = true)
             if (changes.isEmpty()) FlowStep(Icons.Rounded.Tune, "Changes", "Nothing yet: tap to choose", line = true)
             changes.forEachIndexed { i, (icon, text) -> FlowStep(icon, if (i == 0) "Changes" else null, text, line = true) }
-            FlowStep(triggerIcon(sc.end.kind), "Ends", Scheduler.describe(sc.end) + ", then back to your own settings", line = false)
+            FlowStep(triggerIcon(sc.end.kind), "Ends", Scheduler.describe(sc.end).replaceFirstChar { it.uppercase() } + ", then back to your own settings", line = false)
         }
     }
 }

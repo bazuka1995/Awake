@@ -87,7 +87,7 @@ class CommandReceiver : BroadcastReceiver() {
             flag("app_rules", n.appRulesOn)?.let { n = n.copy(appRulesOn = it) }
             n
         }
-        if (SettingsStore.value != before) EventLog.add(LogKind.INFO, "Automation changed settings (" + x.keySet().joinToString() + ")")
+        if (SettingsStore.value != before) EventLog.add(LogKind.INFO, "Automation changed settings (" + x.keySet().filter { it != "token" }.joinToString() + ")")
         AwakeService.sync(context)
         Tiles.refreshAll(context)
     }
