@@ -131,7 +131,7 @@ private fun widgetModel(s: Settings, st: Status): WidgetModel {
         faceShort = if (!st.running || !usesFace) null else lastSeen?.let { "Saw you $it" } ?: "Not seen yet",
         keepOn = s.keepOn,
         eyes = s.faceMode,
-        rotation = s.rotation,
+        rotation = (if (st.unfolded) s.unfoldedRotation else null) ?: s.rotation,
     )
 }
 
@@ -236,7 +236,7 @@ class ToggleEyes : ActionCallback {
 class CycleRotation : ActionCallback {
     override suspend fun onAction(context: Context, glanceId: GlanceId, parameters: ActionParameters) {
         SettingsStore.init(context)
-        SettingsStore.update { it.copy(rotation = RotationMode.entries[(it.rotation.ordinal + 1) % RotationMode.entries.size]) }
+        AwakeService.cycleDefaultRotation(context)
         afterChange(context)
     }
 }

@@ -37,20 +37,35 @@ private data class AppInfo(val pkg: String, val label: String)
 private fun launcherApps(context: Context): List<AppInfo> {
     val pm = context.packageManager
     val intent = Intent(Intent.ACTION_MAIN).addCategory(Intent.CATEGORY_LAUNCHER)
-    return pm.queryIntentActivities(intent, PackageManager.ResolveInfoFlags.of(0))
+    val found = if (android.os.Build.VERSION.SDK_INT >= 33) pm.queryIntentActivities(intent, PackageManager.ResolveInfoFlags.of(0))
+        else @Suppress("DEPRECATION") pm.queryIntentActivities(intent, 0)
+    return found
         .map { AppInfo(it.activityInfo.packageName, it.loadLabel(pm).toString()) }
         .filter { it.pkg != context.packageName }
         .distinctBy { it.pkg }
         .sortedBy { it.label.lowercase() }
 }
 
-private fun isInstalled(context: Context, pkg: String) =
-    runCatching { context.packageManager.getApplicationInfo(pkg, PackageManager.ApplicationInfoFlags.of(0)) }.isSuccess
+// The screen redraws every second while it's open: remember what each app is called (and whether it's installed) for a
+// minute instead of asking the system each time.
+private val appInfoCache = HashMap<String, Pair<Long, String?>>()
 
-private fun labelOf(context: Context, pkg: String) = runCatching {
-    val pm = context.packageManager
-    pm.getApplicationLabel(pm.getApplicationInfo(pkg, PackageManager.ApplicationInfoFlags.of(0))).toString()
-}.getOrDefault(pkg)
+private fun appLabel(context: Context, pkg: String): String? {
+    val now = android.os.SystemClock.elapsedRealtime()
+    appInfoCache[pkg]?.let { (at, label) -> if (now - at < 60_000) return label }
+    val label = runCatching {
+        val pm = context.packageManager
+        val info = if (android.os.Build.VERSION.SDK_INT >= 33) pm.getApplicationInfo(pkg, PackageManager.ApplicationInfoFlags.of(0))
+            else @Suppress("DEPRECATION") pm.getApplicationInfo(pkg, 0)
+        pm.getApplicationLabel(info).toString()
+    }.getOrNull()
+    appInfoCache[pkg] = now to label
+    return label
+}
+
+private fun isInstalled(context: Context, pkg: String) = appLabel(context, pkg) != null
+
+private fun labelOf(context: Context, pkg: String) = appLabel(context, pkg) ?: pkg
 
 @Composable
 private fun AppIcon(pkg: String, size: Int = 40) {
@@ -74,9 +89,9 @@ fun AppsScreen(s: Settings, status: Status, perms: Perms) = Page("Apps", status,
     var editingPreset by remember { mutableStateOf<String?>(null) }
     var pickingSingle by remember { mutableStateOf(false) }
 
-    // Changing a rule to Follow face needs the camera.
-    fun save(rule: AppRule, then: () -> Unit) {
-        if (rule.rotation == RotationMode.FACE) perms.askCamera(then) else then()
+    // Changing a rule to Follow face needs the camera (other edits to a Face rule don't ask again).
+    fun save(rule: AppRule, was: AppRule? = null, then: () -> Unit) {
+        if (rule.rotation == RotationMode.FACE && was?.rotation != RotationMode.FACE) perms.askCamera(then) else then()
     }
 
     if (!perms.usageAccess) {
@@ -179,7 +194,7 @@ fun AppsScreen(s: Settings, status: Status, perms: Perms) = Page("Apps", status,
             onDismissRequest = { editingApp = null },
             icon = { AppIcon(pkg, 48) },
             title = { Text(labelOf(context, pkg)) },
-            text = { RuleEditor(rule) { r -> save(r) { SettingsStore.setRule(pkg, r) } } },
+            text = { RuleEditor(rule) { r -> save(r, s.appRules[pkg]) { SettingsStore.setRule(pkg, r) } } },
             confirmButton = { TextButton(onClick = { editingApp = null }) { Text("Done") } },
             dismissButton = { TextButton(onClick = { SettingsStore.setRule(pkg, null); editingApp = null }) { Text("Remove") } },
         )
@@ -187,7 +202,7 @@ fun AppsScreen(s: Settings, status: Status, perms: Perms) = Page("Apps", status,
     editingPreset?.let { id ->
         val p = s.presets.firstOrNull { it.id == id }
         if (p == null) editingPreset = null
-        else PresetSheet(p, onSave = { np -> save(np.rule) { SettingsStore.setPreset(np) } },
+        else PresetSheet(p, onSave = { np -> save(np.rule, p.rule) { SettingsStore.setPreset(np) } },
             onDelete = { SettingsStore.removePreset(id); editingPreset = null }, onDismiss = { editingPreset = null })
     }
     if (pickingSingle) {

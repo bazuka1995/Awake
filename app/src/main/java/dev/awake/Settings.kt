@@ -138,6 +138,8 @@ data class Settings(
     fun with(o: Overrides) = copy(
         keepOn = o.keepOn ?: keepOn, faceMode = o.faceMode ?: faceMode, asleepMode = o.asleepMode ?: asleepMode,
         heldMode = o.heldMode ?: heldMode, tiltMode = o.tiltMode ?: tiltMode, rotation = o.rotation ?: rotation,
+        // A schedule's rotation applies to the inner screen too.
+        unfoldedRotation = if (o.rotation != null) null else unfoldedRotation,
     )
 
     /** Wobble threshold in use. */

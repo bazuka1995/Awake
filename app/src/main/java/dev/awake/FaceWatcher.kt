@@ -66,6 +66,9 @@ class FaceWatcher(private val context: Context, private val onResult: (FaceResul
     private val plainDetector by plainLazy
     @Volatile private var needEyes = true
     @Volatile private var darkFrames = 0
+    /** Which way the face most likely points (the way the phone is held), to search first. */
+    @Volatile private var hint: Int? = null
+    @Volatile private var sweptAll = false
 
     private var provider: ProcessCameraProvider? = null
     private var bound = false
@@ -113,9 +116,11 @@ class FaceWatcher(private val context: Context, private val onResult: (FaceResul
     }
 
     /** Opens the camera for one look. Must be called on the main thread. */
-    fun look(eyes: Boolean = true) {
+    fun look(eyes: Boolean = true, hint: Int? = null) {
         if (!looking.compareAndSet(false, true)) return
         needEyes = eyes
+        this.hint = hint
+        sweptAll = false
         frames = 0
         darkFrames = 0
         brightest = 0
@@ -177,7 +182,10 @@ class FaceWatcher(private val context: Context, private val onResult: (FaceResul
                 return
             }
             val detector = if (needEyes) eyeDetector else plainDetector
-            val order = listOf(lastExtra) + listOf(0, 90, 270, 180).filter { it != lastExtra }
+            // First analysed frame: all four directions (a face can be sideways, lying on your side). After that, only
+            // the last direction found and the way the phone is held: a miss costs far fewer detector runs.
+            val full = listOf(lastExtra) + listOf(0, 90, 270, 180).filter { it != lastExtra }
+            val order = if (!sweptAll) full.also { sweptAll = true } else listOfNotNull(lastExtra, hint).distinct()
             for (extra in order) {
                 val image = InputImage.fromMediaImage(media, (base + extra) % 360)
                 val faces = Tasks.await(detector.process(image))

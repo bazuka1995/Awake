@@ -64,6 +64,24 @@ class AwakeService : LifecycleService() {
         private val EYES_CLOSED_SECONDS = Regex("""Eyes closed \d+s""")
         private val HEAT_WORDS = listOf("normal", "warm", "hot", "very hot")
 
+        /** The inner (large) screen is showing. */
+        fun isUnfolded(context: Context) = context.resources.configuration.smallestScreenWidthDp >= 600
+
+        /** The default rotation for the screen in use: the inner screen can have its own. */
+        fun defaultRotation(context: Context, s: Settings = SettingsStore.value): RotationMode =
+            s.unfoldedRotation?.takeIf { isUnfolded(context) } ?: s.rotation
+
+        /** Tile, widget and notification: the next mode for the screen in use. */
+        fun cycleDefaultRotation(context: Context) {
+            val inner = isUnfolded(context)
+            SettingsStore.update {
+                if (inner && it.unfoldedRotation != null) it.copy(unfoldedRotation = it.unfoldedRotation.next())
+                else it.copy(rotation = it.rotation.next())
+            }
+        }
+
+        private fun RotationMode.next() = RotationMode.entries[(ordinal + 1) % RotationMode.entries.size]
+
         /** Starts the service if something needs it; it stops itself when nothing does. */
         fun sync(context: Context, refreshTiles: Boolean = true) {
             if (SettingsStore.value.needsService) {
@@ -94,6 +112,7 @@ class AwakeService : LifecycleService() {
     private var lastFgRetryAt = 0L
     /** A sighting keeps "Looking" until then; its length is fixed when it happens (cooling down can't cut it short). */
     private var faceSeenUntil = 0L
+    private var lastFaceWall = 0L
     private var lastBrightness: Int? = null
     private var lastReasons: List<String>? = null
     private var eyesOpen: Boolean? = null
@@ -158,6 +177,9 @@ class AwakeService : LifecycleService() {
     }
     // For the history log.
     private var activeScheduleIds: Set<String> = emptySet()
+    private var schedulesSeen = false
+    private var lastEvalPkg: String? = null
+    private var lastChosenRotation: List<Any?>? = null
     private var lastOrientation: Int? = null
     private var lastRulePkg: String? = null
     private var lastStateKey: Any? = null
@@ -184,6 +206,7 @@ class AwakeService : LifecycleService() {
                     handler.removeCallbacks(tick); handler.post(tick)
                 }
                 Intent.ACTION_BATTERY_CHANGED -> {
+                    val before = Triple(charging, batteryLevel, batteryTemp)
                     val plugged = i.getIntExtra(BatteryManager.EXTRA_PLUGGED, 0) != 0
                     if (plugged && !charging) chargingSince = SystemClock.elapsedRealtime()
                     charging = plugged
@@ -192,6 +215,9 @@ class AwakeService : LifecycleService() {
                     if (level >= 0 && scale > 0) batteryLevel = level * 100 / scale
                     i.getIntExtra(BatteryManager.EXTRA_TEMPERATURE, Int.MIN_VALUE).takeIf { it != Int.MIN_VALUE }
                         ?.let { batteryTemp = it / 10f }
+                    // It also fires for voltage-only changes, often while charging: only re-decide when something used changed.
+                    val tempMoved = before.third == null || batteryTemp == null || kotlin.math.abs(batteryTemp!! - before.third!!) >= 0.5f
+                    if (before.first == charging && before.second == batteryLevel && !tempMoved) return
                 }
             }
             evaluate()
@@ -289,7 +315,7 @@ class AwakeService : LifecycleService() {
     }
 
     /** The big inner screen is in use. */
-    private val unfolded get() = resources.configuration.smallestScreenWidthDp >= 600
+    private val unfolded get() = isUnfolded(this)
 
     /** A touch anywhere: you're there, so stop any warning and any "fell asleep" hold. */
     private fun onUserTouch() {
@@ -407,15 +433,12 @@ class AwakeService : LifecycleService() {
     /** Notification button: next rotation mode, for the app in front if it has a rule, else the default. */
     private fun cycleRotation() {
         val s = SettingsStore.value
-        val pkg = apps.current
+        val pkg = lastEvalPkg // null on the lock screen: the default is what applies there
         val rule = if (s.appRulesOn && pkg != null) s.ruleFor(pkg) else null
-        val inner = unfolded && s.unfoldedRotation != null
-        val current = rule?.rotation ?: (if (inner) s.unfoldedRotation!! else s.rotation)
-        val next = RotationMode.entries[(current.ordinal + 1) % RotationMode.entries.size]
-        val preset = pkg?.let { p -> s.presets.firstOrNull { p in it.apps } }
+        if (rule == null || pkg == null) { cycleDefaultRotation(this); return }
+        val next = (rule.rotation ?: defaultRotation(this, s)).next()
+        val preset = s.presets.firstOrNull { pkg in it.apps }
         when {
-            (rule == null || pkg == null) && inner -> SettingsStore.update { it.copy(unfoldedRotation = next) }
-            rule == null || pkg == null -> SettingsStore.update { it.copy(rotation = next) }
             pkg in s.appRules -> SettingsStore.setRule(pkg, rule.copy(rotation = next))
             preset != null -> SettingsStore.setPreset(preset.copy(rule = preset.rule.copy(rotation = next)))
         }
@@ -458,6 +481,7 @@ class AwakeService : LifecycleService() {
 
     private fun onFace(r: FaceResult) {
         val now = SystemClock.elapsedRealtime()
+        cameraNote = null // a look came back: the camera works again
         // "Missed" = this look didn't renew the sighting (nobody, or eyes shut when they must be open): retry soon.
         lastLookMissed = !(r.found && (r.eyesOpen || !settings.requireEyesOpen))
         if (lookStartedAt > 0) {
@@ -488,7 +512,7 @@ class AwakeService : LifecycleService() {
         if (r.found) {
             eyesOpen = r.eyesOpen
             updateHead(r.headAngle, r.headSure, now)
-            if (r.eyesOpen || !settings.requireEyesOpen) { lastFaceAt = now; faceSeenUntil = now + graceMsNow() }
+            if (r.eyesOpen || !settings.requireEyesOpen) { lastFaceAt = now; lastFaceWall = System.currentTimeMillis(); faceSeenUntil = now + graceMsNow() }
             lastTooDarkAt = 0
         } else {
             eyesOpen = null
@@ -519,8 +543,17 @@ class AwakeService : LifecycleService() {
         if (ids != activeScheduleIds) {
             activeSchedules.filter { it.id !in activeScheduleIds }.forEach { EventLog.add(LogKind.SCHEDULE, "Schedule \"${it.name}\" started") }
             base.schedules.filter { it.id in activeScheduleIds && it.id !in ids }.forEach { EventLog.add(LogKind.SCHEDULE, "Schedule \"${it.name}\" ended") }
+            // A schedule that sets Caffeinate off turns it off once as it starts (you can turn it back on).
+            // Not on the service's first run: a restart isn't a schedule starting.
+            val turnsOff = activeSchedules.firstOrNull { it.id !in activeScheduleIds && it.changes.keepOn == false }
             activeScheduleIds = ids
+            if (schedulesSeen && turnsOff != null && base.keepOn) {
+                EventLog.add(LogKind.OFF, "Caffeinate off: schedule \"${turnsOff.name}\" started")
+                SettingsStore.update { it.copy(keepOn = false, timerEndsAt = 0) }
+                return // the settings change runs evaluate again
+            }
         }
+        schedulesSeen = true
         val s = activeSchedules.fold(base) { acc, sc -> acc.with(sc.changes) }
 
         // Camera use today, and the battery guard.
@@ -552,6 +585,7 @@ class AwakeService : LifecycleService() {
         val rulesLive = s.rulesLive
         // Not on the lock screen: the last app before the screen went off isn't what you're looking at.
         val pkg = if (rulesLive && screenOn && !keyguardLocked) apps.poll() else null
+        lastEvalPkg = pkg
         val rule = pkg?.let { s.ruleFor(it) }
         val rotationMode = rule?.rotation ?: (if (isUnfolded) s.unfoldedRotation else null) ?: s.rotation
         val appLabel = pkg?.let { apps.label(it) }
@@ -581,7 +615,7 @@ class AwakeService : LifecycleService() {
         // Auto and Portrait need no sensors: only while Awake is open, so the Rotate tab can say which way it's turned.
         if (screenOn && (watchMotion || useFace || asleepWatch || (MainActivity.visible && rotationMode != RotationMode.SYSTEM) ||
                 (s.pocketDetection && overarching == null && ((s.whileCharging && charging) || (s.unfoldedKeepOn && isUnfolded)))))
-            tilt.start() else tilt.stop()
+            tilt.start(motion = watchMotion || asleepWatch || rotationMode == RotationMode.FACE || MainActivity.visible) else tilt.stop()
         tilt.threshold = s.motionThreshold
 
         val t = tilt.tilt
@@ -607,7 +641,7 @@ class AwakeService : LifecycleService() {
         if (!pocketNow) pocketSince = 0 else if (pocketSince == 0L) pocketSince = now
         val pocketed = pocketSince > 0 && now - pocketSince >= 2_000
         if (pocketed != wasPocketed) {
-            EventLog.add(LogKind.INFO, if (pocketed) "In a pocket or covered: nothing automatic keeps it on" else "Out of the pocket / uncovered")
+            if (screenOn) EventLog.add(LogKind.INFO, if (pocketed) "In a pocket or covered: nothing automatic keeps it on" else "Out of the pocket / uncovered")
             wasPocketed = pocketed
         }
 
@@ -662,9 +696,10 @@ class AwakeService : LifecycleService() {
                 if (added.isNotEmpty()) EventLog.add(LogKind.ON, "Kept on: " + added.joinToString())
             }
             val ended = prev - reasons.toSet()
-            if (ended.isNotEmpty() && !asleepHold) {
+            if (ended.isNotEmpty() && !asleepHold && screenOn) { // at screen off the sensors stop: not a reason
                 val why = when {
                     pocketed && overarching == null -> "in a pocket or covered"
+                    heatLevel >= 3 && !base.keepOn -> "phone very hot"
                     // The others didn't end: they step aside while Caffeinate (or a schedule or app rule) is in charge.
                     overarching != null && overarching in reasons -> "$overarching takes over"
                     else -> ended.joinToString { endedWhy(it, s, t, resting) }
@@ -745,7 +780,7 @@ class AwakeService : LifecycleService() {
             lastLookAt = now
             lookStartedAt = now
             recentLooks.addLast(now)
-            face.look(eyes = s.requireEyesOpen || s.asleepMode) // with Falling asleep on, a look must never report closed eyes as open
+            face.look(eyes = s.requireEyesOpen || s.asleepMode, hint = uprightGravityAngle()) // with Falling asleep on, a look must never report closed eyes as open
         }
 
         // Follow face: the last direction seen. When the camera can't tell (no face, too dark), keep it: only fall back to
@@ -774,6 +809,12 @@ class AwakeService : LifecycleService() {
             lastOrientation = orientation
         }
         // You turned rotation yourself a moment ago: hands off until the pause is over.
+        // Choosing a rotation in Awake (tab, tile, widget, notification, automation) ends the pause at once.
+        val chosen = listOf(base.rotation, base.unfoldedRotation, base.appRules, base.presets)
+        if (chosen != lastChosenRotation) {
+            if (lastChosenRotation != null && now < rotationHandsOffUntil) rotationHandsOffUntil = now
+            lastChosenRotation = chosen
+        }
         val handsOff = now < rotationHandsOffUntil
         if (!handsOff && rotationHandsOffUntil > 0) {
             rotationHandsOffUntil = 0
@@ -787,7 +828,7 @@ class AwakeService : LifecycleService() {
             rotationMode == RotationMode.PORTRAIT || !screen.canWriteSettings -> orientation
             else -> ActivityInfo.SCREEN_ORIENTATION_UNSPECIFIED
         }
-        screen.apply(awake, forceOrientation, watchTouches = s.faceMode || wasAwake)
+        screen.apply(awake, forceOrientation, watchTouches = s.faceMode || wasAwake || asleepHold) // a touch ends the fell-asleep hold
         // The system rotation lock: also the only thing large screens (the inner display) obey.
         if (!handsOff) screen.lockRotation(
             when (orientation) {
@@ -1018,7 +1059,8 @@ class AwakeService : LifecycleService() {
                         st.dark -> "too dark to see"
                         st.faceSecondsAgo == null -> "not seen yet"
                         st.faceSecondsAgo < 60 -> "seen in the last minute" + (if (st.eyesOpen == false) ", eyes closed" else "")
-                        else -> "seen ${st.faceSecondsAgo / 60} min ago"
+                        // A clock time, not "N min ago": that would rebuild the notification every minute all day.
+                        else -> "last seen at ${clock(lastFaceWall)}"
                     }
                 )
             }

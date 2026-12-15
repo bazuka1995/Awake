@@ -183,7 +183,8 @@ class ScreenController(private val context: Context) {
             ).apply {
                 // Below Android's 0.8 limit, so touches still reach the app underneath.
                 alpha = 0.6f
-                layoutInDisplayCutoutMode = WindowManager.LayoutParams.LAYOUT_IN_DISPLAY_CUTOUT_MODE_ALWAYS
+                if (android.os.Build.VERSION.SDK_INT >= 30) layoutInDisplayCutoutMode = WindowManager.LayoutParams.LAYOUT_IN_DISPLAY_CUTOUT_MODE_ALWAYS
+                else if (android.os.Build.VERSION.SDK_INT >= 28) layoutInDisplayCutoutMode = WindowManager.LayoutParams.LAYOUT_IN_DISPLAY_CUTOUT_MODE_SHORT_EDGES
                 // Cover the status and navigation bars too, not just the app area.
                 if (android.os.Build.VERSION.SDK_INT >= 30) fitInsetsTypes = 0
             }

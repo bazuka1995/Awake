@@ -54,19 +54,32 @@ class TiltWatcher(context: Context) : SensorEventListener {
 
     val hasGyro get() = gyro != null
 
-    fun start() {
-        if (running) return
+    /** [motion]: also the gyroscope (or fast accelerometer) for "in your hand" and turning; off when only the angle,
+     *  light or proximity are needed, since it's the costliest of them. */
+    fun start(motion: Boolean = true) {
+        if (running && motion == motionOn) return
+        val fresh = !running
+        val motionTurnedOn = motion && !motionOn
+        if (running) sm.unregisterListener(this)
         running = true
-        primed = false
-        accPrimed = false
-        lastMotionAt = SystemClock.elapsedRealtime() // assume held when the screen comes on
-        bucketStart = 0; bucketAbove = 0; bucketTotal = 0
+        motionOn = motion
+        if (fresh) {
+            primed = false
+            accPrimed = false
+            lastMotionAt = SystemClock.elapsedRealtime() // assume held when the screen comes on
+            bucketStart = 0; bucketAbove = 0; bucketTotal = 0
+        } else if (motionTurnedOn) {
+            // No gyro readings yet: don't let a quiet second count as resting.
+            lastMotionAt = SystemClock.elapsedRealtime()
+            bucketStart = 0; bucketAbove = 0; bucketTotal = 0
+        }
         // Gravity only gives the angle and which edge is down: 5 a second is plenty. Raw acceleration (no gravity
         // sensor) also stands in for the wobble, so it stays fast.
         if (gravity != null) sm.registerListener(this, gravity, SensorManager.SENSOR_DELAY_NORMAL)
         else accel?.let { sm.registerListener(this, it, SensorManager.SENSOR_DELAY_UI) }
-        if (gravity != null && gyro == null && accel != null) sm.registerListener(this, accel, SensorManager.SENSOR_DELAY_UI)
-        gyro?.let { sm.registerListener(this, it, SensorManager.SENSOR_DELAY_UI) }
+        if (motion && gravity != null && gyro == null && accel != null) sm.registerListener(this, accel, SensorManager.SENSOR_DELAY_UI)
+        // 10 a second, delivered in batches every half second: enough to feel a hand's tremble and a turn.
+        if (motion) gyro?.let { sm.registerListener(this, it, 100_000, 500_000) }
         proximity?.let { sm.registerListener(this, it, SensorManager.SENSOR_DELAY_NORMAL) }
         light?.let { sm.registerListener(this, it, SensorManager.SENSOR_DELAY_NORMAL) }
     }
@@ -74,11 +87,14 @@ class TiltWatcher(context: Context) : SensorEventListener {
     fun stop() {
         if (!running) return
         running = false
+        motionOn = false
         sm.unregisterListener(this)
         tilt = null
         lux = null
         proximityNear = false
     }
+
+    private var motionOn = false
 
     /** True when the phone hasn't moved for [seconds]: it's lying on something, not in a hand. */
     fun stillFor(seconds: Int) = SystemClock.elapsedRealtime() - lastMotionAt >= seconds * 1000L

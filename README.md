@@ -22,10 +22,10 @@ Each tab starts with a status card and a "Right now" card that shows what that s
   - *Portrait*: always portrait, in every app, even lying on your side.
   - *Follow face*: the screen turns to match which way your head points instead of which way is down. It only turns after you turn the phone and the camera agrees a set number of times in a row (1–4), so one odd reading can't flip it. When the camera can't tell, it keeps the current direction. Apps that choose their own direction (such as YouTube fullscreen, with its swipe gestures and Back) still get it.
   - Camera readings with your head tilted about halfway between two directions are ignored, and a reading that disagrees with gravity needs one extra check. Optionally, *Trust gravity while upright* lets the tilt win and uses the camera only with the phone flat.
-  - *When you rotate yourself*: tap auto-rotate or the rotate button and Awake leaves rotation to you for a while (1–30 min).
+  - *When you rotate yourself*: tap auto-rotate or the rotate button and Awake leaves rotation to you for a while (1–30 min), or until you pick a rotation in Awake.
   - The inner (unfolded) screen can have its own rotation, and can keep the screen on while unfolded.
 - **Apps**: per-app rules (rotation and keep-on), and presets such as "Video apps" and "Photo apps" that set many apps at once. An app rule that keeps the screen on is shown as the only reason, like Caffeinate.
-- **Schedules**: change settings from a time, sunrise or sunset, until a time, sunrise, sunset or until you fall asleep. Each schedule is shown as a flow: what starts it, what it changes, and what ends it.
+- **Schedules**: change settings from a time, sunrise or sunset, until a time, sunrise, sunset or until you fall asleep. Each schedule is shown as a flow: what starts it, what it changes, and what ends it. A schedule that sets Caffeinate off turns it off as it starts (you can turn it back on), and its rotation applies to the inner screen too.
 - **Settings**
   - Permissions and the status notification. Its status bar icon can show always, while the screen is kept on, or never; while Caffeinate is on it is a coffee cup. While Caffeinate is on the notification says "Caffeinate" (or "Caffeinate timer, until 4:52 pm") with one Turn off button, and it can show as an Android 16 Live Update: a status bar chip that counts down the timer. Tapping a notification button closes the shade.
   - *Caffeinate*: end it when the screen turns off, and whether falling asleep ends it.

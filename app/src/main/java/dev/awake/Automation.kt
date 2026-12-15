@@ -30,6 +30,7 @@ class CommandReceiver : BroadcastReceiver() {
     companion object {
         const val ACTION = "dev.awake.COMMAND"
         const val STATE = "dev.awake.STATE"
+        @Volatile private var lastIgnoredLogAt = 0L
     }
 
     override fun onReceive(context: Context, intent: Intent) {
@@ -44,7 +45,12 @@ class CommandReceiver : BroadcastReceiver() {
         val x = intent.extras ?: return
         // Only your own macros know the token: anything else is ignored (and noted in the history).
         if (x.getString("token") != SettingsStore.value.automationToken) {
-            EventLog.add(LogKind.WARN, "Ignored an automation command without the right token")
+            // Noted at most once a minute, so a flood of them can't push the real history out.
+            val now = android.os.SystemClock.elapsedRealtime()
+            if (lastIgnoredLogAt == 0L || now - lastIgnoredLogAt > 60_000) {
+                lastIgnoredLogAt = now
+                EventLog.add(LogKind.WARN, "Ignored an automation command without the right token")
+            }
             return
         }
 
@@ -114,15 +120,13 @@ class RotationTileService : TileService() {
 
     override fun onClick() {
         SettingsStore.init(this)
-        val cur = SettingsStore.value.rotation
-        val next = RotationMode.entries[(cur.ordinal + 1) % RotationMode.entries.size]
-        SettingsStore.update { it.copy(rotation = next) }
+        AwakeService.cycleDefaultRotation(this)
         AwakeService.sync(this)
         refresh()
     }
 
     private fun refresh() {
-        val r = SettingsStore.value.rotation
+        val r = AwakeService.defaultRotation(this)
         Tiles.set(qsTile, r != RotationMode.SYSTEM, r.label)
     }
 }
