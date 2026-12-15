@@ -1,0 +1,180 @@
+package dev.awake
+
+import android.Manifest
+import android.annotation.SuppressLint
+import android.content.Intent
+import android.content.pm.PackageManager
+import android.net.Uri
+import android.os.Build
+import android.os.Bundle
+import android.os.PowerManager
+import android.provider.Settings as SysSettings
+import androidx.activity.ComponentActivity
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.compose.setContent
+import androidx.activity.enableEdgeToEdge
+import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.animation.AnimatedContent
+import androidx.compose.animation.animateColorAsState
+import androidx.compose.animation.core.FastOutSlowInEasing
+import androidx.compose.animation.core.tween
+import androidx.compose.animation.expandHorizontally
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.shrinkHorizontally
+import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.togetherWith
+import androidx.compose.foundation.background
+import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.material3.*
+import androidx.compose.runtime.*
+import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.role
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.unit.IntSize
+import androidx.compose.ui.unit.dp
+import androidx.core.content.ContextCompat
+import androidx.lifecycle.compose.LifecycleResumeEffect
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import dev.awake.ui.*
+
+class MainActivity : ComponentActivity() {
+    override fun onCreate(savedInstanceState: Bundle?) {
+        enableEdgeToEdge()
+        super.onCreate(savedInstanceState)
+        setContent { AwakeTheme { AwakeUi() } }
+    }
+
+    override fun onResume() {
+        super.onResume()
+        // The app is in front: the service may now (re)start, with camera access if needed.
+        AwakeService.sync(this)
+    }
+
+    @Composable
+    private fun AwakeUi() {
+        val settings by SettingsStore.flow.collectAsStateWithLifecycle()
+        val status by StatusStore.flow.collectAsStateWithLifecycle()
+        var tab by rememberSaveable { mutableStateOf(Tab.Wakey) }
+
+        // Re-check permissions whenever we come back from a system settings page.
+        var resumes by remember { mutableIntStateOf(0) }
+        LifecycleResumeEffect(Unit) { resumes++; onPauseOrDispose { } }
+
+        // Start or stop the service as settings change.
+        LaunchedEffect(settings) { AwakeService.sync(this@MainActivity) }
+
+        var afterCamera by remember { mutableStateOf<(() -> Unit)?>(null) }
+        val cameraLauncher = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { ok ->
+            if (ok) afterCamera?.invoke()
+            afterCamera = null
+            resumes++
+        }
+        val notifLauncher = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { resumes++ }
+
+        val perms = remember(resumes) {
+            Perms(
+                overlay = SysSettings.canDrawOverlays(this@MainActivity),
+                camera = has(Manifest.permission.CAMERA),
+                notifications = Build.VERSION.SDK_INT < 33 || has(Manifest.permission.POST_NOTIFICATIONS),
+                batteryUnrestricted = getSystemService(PowerManager::class.java).isIgnoringBatteryOptimizations(packageName),
+                askOverlay = {
+                    startActivity(Intent(SysSettings.ACTION_MANAGE_OVERLAY_PERMISSION, Uri.parse("package:$packageName")))
+                },
+                askCamera = { then ->
+                    if (has(Manifest.permission.CAMERA)) then()
+                    else { afterCamera = then; cameraLauncher.launch(Manifest.permission.CAMERA) }
+                },
+                askNotifications = {
+                    if (Build.VERSION.SDK_INT >= 33) notifLauncher.launch(Manifest.permission.POST_NOTIFICATIONS)
+                },
+                askBattery = { requestBatteryExemption() },
+            )
+        }
+
+        // Ask for notifications once, the first time anything is switched on.
+        LaunchedEffect(settings.needsService) {
+            if (settings.needsService && !perms.notifications && Build.VERSION.SDK_INT >= 33) {
+                notifLauncher.launch(Manifest.permission.POST_NOTIFICATIONS)
+            }
+        }
+
+        Box(Modifier.fillMaxSize().background(MaterialTheme.colorScheme.surfaceContainer)) {
+            val effects = MaterialTheme.motionScheme.defaultEffectsSpec<Float>()
+            AnimatedContent(
+                targetState = tab,
+                transitionSpec = { fadeIn(effects) togetherWith fadeOut(effects) },
+                label = "tab",
+            ) { current ->
+                when (current) {
+                    Tab.Wakey -> WakeyScreen(settings, status)
+                    Tab.Kin -> KinScreen(settings, status, perms)
+                    Tab.Rotate -> RotateScreen(settings, status, perms)
+                    Tab.App -> AppSettingsScreen(settings, status, perms)
+                }
+            }
+            PillBar(
+                selected = tab,
+                onSelect = { tab = it },
+                modifier = Modifier.align(Alignment.BottomCenter).navigationBarsPadding().padding(bottom = 16.dp),
+            )
+        }
+    }
+
+    private fun has(p: String) = ContextCompat.checkSelfPermission(this, p) == PackageManager.PERMISSION_GRANTED
+
+    @SuppressLint("BatteryLife")
+    private fun requestBatteryExemption() {
+        runCatching {
+            startActivity(Intent(SysSettings.ACTION_REQUEST_IGNORE_BATTERY_OPTIMIZATIONS, Uri.parse("package:$packageName")))
+        }.onFailure { startActivity(Intent(SysSettings.ACTION_IGNORE_BATTERY_OPTIMIZATION_SETTINGS)) }
+    }
+}
+
+/** The floating pill at the bottom; the selected section grows to show its name. */
+@Composable
+private fun PillBar(selected: Tab, onSelect: (Tab) -> Unit, modifier: Modifier = Modifier) {
+    HorizontalFloatingToolbar(
+        expanded = true,
+        modifier = modifier,
+        colors = FloatingToolbarDefaults.vibrantFloatingToolbarColors(),
+    ) {
+        Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+            Tab.entries.forEach { t -> PillItem(t, t == selected) { onSelect(t) } }
+        }
+    }
+}
+
+@Composable
+private fun PillItem(tab: Tab, selected: Boolean, onClick: () -> Unit) {
+    val colors = MaterialTheme.colorScheme
+    val container by animateColorAsState(
+        if (selected) colors.primary else colors.primaryContainer.copy(alpha = 0f),
+        MaterialTheme.motionScheme.defaultEffectsSpec(), label = "pill",
+    )
+    val content by animateColorAsState(
+        if (selected) colors.onPrimary else colors.onPrimaryContainer,
+        MaterialTheme.motionScheme.defaultEffectsSpec(), label = "pill content",
+    )
+    val spatial = tween<IntSize>(durationMillis = 250, easing = FastOutSlowInEasing)
+    Surface(
+        selected = selected, onClick = onClick, shape = CircleShape,
+        color = container, contentColor = content,
+        modifier = Modifier.height(48.dp).semantics { role = Role.Tab },
+    ) {
+        Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.padding(horizontal = 14.dp)) {
+            Icon(tab.icon, contentDescription = if (selected) null else tab.label, modifier = Modifier.size(24.dp))
+            AnimatedVisibility(
+                visible = selected,
+                enter = expandHorizontally(spatial) + fadeIn(),
+                exit = shrinkHorizontally(spatial) + fadeOut(),
+            ) {
+                Text(tab.label, style = MaterialTheme.typography.labelLarge, maxLines = 1, modifier = Modifier.padding(start = 8.dp))
+            }
+        }
+    }
+}

@@ -1,0 +1,4 @@
+<resources>
+    <string name="app_name">Awake</string>
+    <string name="tile_label">Stay awake</string>
+</resources>

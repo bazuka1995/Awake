@@ -1,0 +1,108 @@
+package dev.awake
+
+import android.content.Context
+import android.hardware.Sensor
+import android.hardware.SensorEvent
+import android.hardware.SensorEventListener
+import android.hardware.SensorManager
+import android.os.SystemClock
+import kotlin.math.abs
+import kotlin.math.acos
+import kotlin.math.sqrt
+
+/**
+ * Works out how the phone is being held:
+ *  - tilt: 0 = flat face up, 90 = upright, 180 = face down (e.g. held above you while lying on your back)
+ *  - motion: a phone in a hand always wobbles a little; one lying on a table is perfectly still.
+ *    This is what tells "held above my face" apart from "face down on the table", which have the same tilt.
+ *  - proximity: covered while face down on a surface.
+ */
+class TiltWatcher(context: Context) : SensorEventListener {
+    private val sm = context.getSystemService(SensorManager::class.java)
+    private val gravity = sm.getDefaultSensor(Sensor.TYPE_GRAVITY)
+    private val accel = sm.getDefaultSensor(Sensor.TYPE_ACCELEROMETER)
+    private val gyro = sm.getDefaultSensor(Sensor.TYPE_GYROSCOPE)
+    private val proximity = sm.getDefaultSensor(Sensor.TYPE_PROXIMITY)
+    private var running = false
+
+    private val smooth = FloatArray(3)
+    private var primed = false
+    private val accSmooth = FloatArray(3)
+    private var accPrimed = false
+
+    /** Degrees from flat face up, or null before the first reading. */
+    @Volatile var tilt: Int? = null; private set
+    /** elapsedRealtime of the last hand-sized movement. */
+    @Volatile var lastMotionAt = 0L; private set
+    /** Recent movement strength, for the live readout (rad/s with a gyroscope). */
+    @Volatile var motion = 0f; private set
+    @Volatile var proximityNear = false; private set
+    /** Movement above this counts as "in a hand". */
+    var threshold = 0.015f
+
+    val hasGyro get() = gyro != null
+
+    fun start() {
+        if (running) return
+        running = true
+        primed = false
+        accPrimed = false
+        lastMotionAt = SystemClock.elapsedRealtime() // assume held when the screen comes on
+        (gravity ?: accel)?.let { sm.registerListener(this, it, SensorManager.SENSOR_DELAY_UI) }
+        if (gravity != null && gyro == null && accel != null) sm.registerListener(this, accel, SensorManager.SENSOR_DELAY_UI)
+        gyro?.let { sm.registerListener(this, it, SensorManager.SENSOR_DELAY_UI) }
+        proximity?.let { sm.registerListener(this, it, SensorManager.SENSOR_DELAY_NORMAL) }
+    }
+
+    fun stop() {
+        if (!running) return
+        running = false
+        sm.unregisterListener(this)
+        tilt = null
+        proximityNear = false
+    }
+
+    /** True when the phone hasn't moved for [seconds]: it's lying on something, not in a hand. */
+    fun stillFor(seconds: Int) = SystemClock.elapsedRealtime() - lastMotionAt >= seconds * 1000L
+
+    override fun onSensorChanged(e: SensorEvent) {
+        when (e.sensor.type) {
+            Sensor.TYPE_GRAVITY -> updateTilt(e.values, 1f)
+            Sensor.TYPE_ACCELEROMETER -> {
+                // Without a gyroscope, movement is the accelerometer's deviation from its smoothed value.
+                // Without a gyroscope, movement is the accelerometer's deviation from its own smoothed value.
+                if (gyro == null) {
+                    if (accPrimed) {
+                        val d = (0..2).maxOf { abs(e.values[it] - accSmooth[it]) }
+                        noteMotion(d / 5f) // scale m/s² jitter to roughly gyroscope-sized numbers
+                    }
+                    for (i in 0..2) accSmooth[i] += (if (accPrimed) 0.2f else 1f) * (e.values[i] - accSmooth[i])
+                    accPrimed = true
+                }
+                if (gravity == null) updateTilt(e.values, 0.2f)
+            }
+            Sensor.TYPE_GYROSCOPE -> {
+                val (x, y, z) = e.values
+                noteMotion(sqrt(x * x + y * y + z * z))
+            }
+            Sensor.TYPE_PROXIMITY -> proximityNear = e.values[0] < (proximity?.maximumRange ?: 5f).coerceAtMost(5f)
+        }
+    }
+
+    private fun noteMotion(m: Float) {
+        motion = motion * 0.8f + m * 0.2f
+        if (m > threshold) lastMotionAt = SystemClock.elapsedRealtime()
+    }
+
+    private fun updateTilt(v: FloatArray, alpha: Float) {
+        val a = if (primed) alpha else 1f
+        for (i in 0..2) smooth[i] += a * (v[i] - smooth[i])
+        primed = true
+        val (x, y, z) = smooth
+        val g = sqrt(x * x + y * y + z * z)
+        if (g < 1f) return
+        tilt = Math.toDegrees(acos((z / g).coerceIn(-1f, 1f).toDouble())).toInt()
+    }
+
+    override fun onAccuracyChanged(sensor: Sensor?, accuracy: Int) = Unit
+}

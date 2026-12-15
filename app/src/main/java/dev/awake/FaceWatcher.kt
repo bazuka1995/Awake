@@ -1,0 +1,177 @@
+package dev.awake
+
+import android.content.Context
+import android.os.Handler
+import android.os.Looper
+import android.util.Log
+import android.util.Size
+import android.view.Surface
+import androidx.annotation.OptIn
+import androidx.camera.core.CameraSelector
+import androidx.camera.core.ExperimentalGetImage
+import androidx.camera.core.ImageAnalysis
+import androidx.camera.core.ImageProxy
+import androidx.camera.core.resolutionselector.ResolutionSelector
+import androidx.camera.core.resolutionselector.ResolutionStrategy
+import androidx.camera.lifecycle.ProcessCameraProvider
+import androidx.core.content.ContextCompat
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.LifecycleOwner
+import androidx.lifecycle.LifecycleRegistry
+import com.google.android.gms.tasks.Tasks
+import com.google.mlkit.vision.common.InputImage
+import com.google.mlkit.vision.face.FaceDetection
+import com.google.mlkit.vision.face.FaceDetectorOptions
+import java.util.concurrent.Executors
+import java.util.concurrent.atomic.AtomicBoolean
+
+data class FaceResult(
+    val found: Boolean,
+    val eyesOpen: Boolean,
+    /** Which way the head points, degrees clockwise from the top of the phone: 0, 90, 180 or 270. */
+    val headAngle: Int,
+)
+
+/**
+ * Takes short looks through the front camera. The camera is opened only for each look
+ * (about a second) and closed in between, to save battery and keep the camera free.
+ *
+ * Each frame is searched at four rotations, so a face is found even when it is sideways
+ * to the phone (lying on your side); the rotation that finds it says which way the head points.
+ */
+class FaceWatcher(private val context: Context, private val onResult: (FaceResult) -> Unit) : LifecycleOwner {
+    private val registry = LifecycleRegistry(this)
+    override val lifecycle: Lifecycle get() = registry
+
+    private val main = Handler(Looper.getMainLooper())
+    private val executor = Executors.newSingleThreadExecutor()
+    private val detector = FaceDetection.getClient(
+        FaceDetectorOptions.Builder()
+            .setPerformanceMode(FaceDetectorOptions.PERFORMANCE_MODE_FAST)
+            .setClassificationMode(FaceDetectorOptions.CLASSIFICATION_MODE_ALL) // eye-open probability
+            .setMinFaceSize(0.15f)
+            .build()
+    )
+
+    private var provider: ProcessCameraProvider? = null
+    private var bound = false
+    private val looking = AtomicBoolean(false)
+    @Volatile private var frames = 0
+    @Volatile private var lastExtra = 0
+    var onError: ((String) -> Unit)? = null
+
+    val isLooking get() = looking.get()
+
+    init {
+        registry.currentState = Lifecycle.State.CREATED
+    }
+
+    private fun bind(then: () -> Unit) {
+        if (bound) { then(); return }
+        val future = ProcessCameraProvider.getInstance(context)
+        future.addListener({
+            try {
+                val p = future.get()
+                provider = p
+                val analysis = ImageAnalysis.Builder()
+                    // Fixed to the phone's natural (portrait) orientation, whatever the screen is doing.
+                    .setTargetRotation(Surface.ROTATION_0)
+                    .setBackpressureStrategy(ImageAnalysis.STRATEGY_KEEP_ONLY_LATEST)
+                    .setResolutionSelector(
+                        ResolutionSelector.Builder()
+                            .setResolutionStrategy(
+                                ResolutionStrategy(Size(640, 480), ResolutionStrategy.FALLBACK_RULE_CLOSEST_LOWER_THEN_HIGHER)
+                            ).build()
+                    )
+                    .build()
+                analysis.setAnalyzer(executor, ::analyze)
+                p.unbindAll()
+                p.bindToLifecycle(this, CameraSelector.DEFAULT_FRONT_CAMERA, analysis)
+                bound = true
+                then()
+            } catch (e: Exception) {
+                Log.w(TAG, "camera bind failed", e)
+                looking.set(false)
+                onError?.invoke("Camera unavailable: ${e.message}")
+            }
+        }, ContextCompat.getMainExecutor(context))
+    }
+
+    /** Opens the camera for one look. Must be called on the main thread. */
+    fun look() {
+        if (!looking.compareAndSet(false, true)) return
+        frames = 0
+        bind {
+            registry.currentState = Lifecycle.State.RESUMED // opens the camera
+            main.postDelayed(timeout, LOOK_TIMEOUT_MS)
+        }
+    }
+
+    private val timeout = Runnable { finish(FaceResult(false, false, lastExtra)) }
+
+    private fun finish(r: FaceResult) {
+        if (!looking.compareAndSet(true, false)) return
+        main.post {
+            main.removeCallbacks(timeout)
+            if (registry.currentState.isAtLeast(Lifecycle.State.STARTED)) {
+                registry.currentState = Lifecycle.State.CREATED // closes the camera
+            }
+            onResult(r)
+        }
+    }
+
+    fun cancel() {
+        main.removeCallbacks(timeout)
+        looking.set(false)
+        if (registry.currentState.isAtLeast(Lifecycle.State.STARTED)) {
+            registry.currentState = Lifecycle.State.CREATED
+        }
+    }
+
+    fun shutdown() {
+        cancel()
+        provider?.unbindAll()
+        bound = false
+        registry.currentState = Lifecycle.State.DESTROYED
+        detector.close()
+        executor.shutdown()
+    }
+
+    @OptIn(ExperimentalGetImage::class)
+    private fun analyze(proxy: ImageProxy) {
+        try {
+            if (!looking.get()) return
+            val media = proxy.image ?: return
+            val base = proxy.imageInfo.rotationDegrees
+            frames++
+            // Skip the first couple of frames while auto-exposure settles.
+            if (frames <= SKIP_FRAMES) return
+            val order = listOf(lastExtra) + listOf(0, 90, 270, 180).filter { it != lastExtra }
+            for (extra in order) {
+                val image = InputImage.fromMediaImage(media, (base + extra) % 360)
+                val faces = Tasks.await(detector.process(image))
+                val face = faces.maxByOrNull { it.boundingBox.width() * it.boundingBox.height() } ?: continue
+                lastExtra = extra
+                val eyes = listOfNotNull(face.leftEyeOpenProbability, face.rightEyeOpenProbability)
+                val eyesOpen = eyes.isEmpty() || eyes.max() > EYES_OPEN
+                // The camera sees you mirrored, so a face that needed turning by `extra`
+                // clockwise in the camera image has its head pointing `extra` clockwise on the screen.
+                finish(FaceResult(true, eyesOpen, extra))
+                return
+            }
+            if (frames >= SKIP_FRAMES + MAX_FRAMES) finish(FaceResult(false, false, lastExtra))
+        } catch (e: Exception) {
+            Log.w(TAG, "face detection failed", e)
+        } finally {
+            proxy.close()
+        }
+    }
+
+    companion object {
+        private const val TAG = "FaceWatcher"
+        private const val LOOK_TIMEOUT_MS = 3_000L
+        private const val SKIP_FRAMES = 2
+        private const val MAX_FRAMES = 6
+        private const val EYES_OPEN = 0.35f
+    }
+}
