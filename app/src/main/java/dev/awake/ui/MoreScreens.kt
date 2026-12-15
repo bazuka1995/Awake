@@ -144,7 +144,7 @@ fun HistorySheet(onDismiss: () -> Unit) {
 fun WarnGroup(s: Settings) = SettingsGroup("Before sleeping", buildList {
     add {
         SwitchRow("Dim first", "When nothing is keeping it on any more, dim for a moment before the screen goes off. " +
-            "Touch it or look at it to keep it on. With Eye presence on, it looks for you once more first and only dims if it still doesn't see you.",
+            "Touch it or look at it to keep it on. If the camera is allowed, it looks for you once first and only dims if it doesn't see you.",
             s.warnBeforeSleep, { v -> SettingsStore.update { it.copy(warnBeforeSleep = v) } }, Icons.Rounded.BrightnessLow)
     }
     if (s.warnBeforeSleep) add {

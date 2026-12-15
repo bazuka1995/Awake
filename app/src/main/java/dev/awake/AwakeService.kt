@@ -581,6 +581,8 @@ class AwakeService : LifecycleService() {
         }
         // Still there after a warning was cancelled by a look: keep it going.
         if (r.found && (r.eyesOpen || !settings.requireEyesOpen) && now < lookedUntil) lookedUntil = now + maxOf(graceMsNow(), 10_000L)
+        // The look before dimming saw you: stay on, and keep checking while you keep looking.
+        if (r.found && (r.eyesOpen || !settings.requireEyesOpen) && preCheckUntil > 0) lookedUntil = now + maxOf(graceMsNow(), 10_000L)
         if (r.found && (r.eyesOpen || !settings.requireEyesOpen) && warnUntil > 0) {
             EventLog.add(LogKind.WARN, "Warning cancelled: saw you looking")
             lookedUntil = now + maxOf(graceMsNow(), 10_000L)
@@ -825,9 +827,9 @@ class AwakeService : LifecycleService() {
             preCheckUntil = 0; preCheckMissed = false
         }
         else if (wasAwake && screenOn && s.warnBeforeSleep && !asleepHold && !pocketed && warnUntil == 0L && screen.canOverlay) {
-            // With Eye presence on and the camera able to see, look once more first and dim only if that misses
-            // (or takes too long): a check that just missed you while you glanced away doesn't dim the screen.
-            val canLook = s.faceMode && cameraOk && !luxDark && lastNoFramesAt == 0L
+            // When the camera can see, look once more first and dim only if that misses (or takes too long): a check
+            // that just missed you, or Hand presence letting go while you watch a phone on a stand, doesn't dim it.
+            val canLook = cameraOk && !luxDark && lastNoFramesAt == 0L
             if (now - lastTouchAt <= systemTimeoutMs() - s.warnSec * 1000L) {
                 rearmWarning = true // touched too recently for the phone's own timeout to be near: warn when it is
             } else if (canLook && preCheckUntil == 0L) {
