@@ -193,6 +193,8 @@ private fun rotateLines(s: Settings, st: Status): List<LiveLine> {
         val source = if (st.appRuleActive && st.foregroundLabel != null)
             "from ${st.foregroundLabel} (${s.ruleSource(st.foregroundApp!!)})" else if (st.unfolded && s.unfoldedRotation != null) "inner screen" else "your default"
         add(LiveLine(Icons.Rounded.ScreenRotation, "${st.rotationMode.label}, $source"))
+        st.rotationHandsOffSec?.let { add(LiveLine(Icons.Rounded.PanTool,
+            "You changed rotation yourself, so Awake is leaving it to you for " + (if (it >= 60) "${(it + 59) / 60} more min" else "$it more s"))) }
         if (st.unfolded && s.unfoldedRotation != null && !st.appRuleActive) add(LiveLine(Icons.Rounded.MenuBook, "Unfolded: using the inner-screen setting"))
         when (st.rotationMode) {
             RotationMode.SYSTEM -> add(LiveLine(Icons.Rounded.PhoneAndroid,
@@ -513,6 +515,15 @@ fun RotateScreen(s: Settings, status: Status, perms: Perms) = Page("Rotate", sta
                 style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant,
                 modifier = Modifier.padding(top = 12.dp, start = 4.dp),
             )
+        }
+    })
+    SettingsGroup("When you rotate yourself", listOf {
+        var min by remember(s.rotationPauseMin) { mutableFloatStateOf(s.rotationPauseMin.toFloat()) }
+        ControlRow("Leave it to you for", "${min.roundToInt()} min",
+            "Tap auto-rotate in Quick Settings or the rotate button, and Awake stops changing rotation for this long",
+            Icons.Rounded.PanTool) {
+            Slider(value = min, onValueChange = { min = it }, valueRange = 1f..30f, steps = 28,
+                onValueChangeFinished = { SettingsStore.update { it.copy(rotationPauseMin = min.roundToInt()) } })
         }
     })
     UnfoldedGroup(s, status, perms)

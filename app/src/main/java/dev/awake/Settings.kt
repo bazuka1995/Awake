@@ -59,6 +59,8 @@ data class Settings(
     val rotation: RotationMode = RotationMode.SYSTEM,
     /** Flips the two landscape directions, in case Follow face turns the picture the wrong way. */
     val swapSides: Boolean = false,
+    /** After you change rotation yourself, Awake leaves it alone this many minutes. */
+    val rotationPauseMin: Int = 5,
 
     /** Per-app rules, by package name. */
     val appRules: Map<String, AppRule> = emptyMap(),
@@ -165,6 +167,7 @@ object SettingsStore {
             darkFallback = sp.getBoolean("darkFallback", d.darkFallback),
             rotation = rotationOf(sp.getString("rotation", null)) ?: d.rotation,
             swapSides = sp.getBoolean("swapSides", d.swapSides),
+            rotationPauseMin = sp.getInt("rotationPauseMin", d.rotationPauseMin),
             appRules = decodeRules(sp.getString("appRules", null)),
             presets = decodePresets(sp.getString("presets", null)),
             appRulesOn = sp.getBoolean("appRulesOn", d.appRulesOn),
@@ -214,6 +217,7 @@ object SettingsStore {
             .putBoolean("darkFallback", s.darkFallback)
             .putString("rotation", s.rotation.name)
             .putBoolean("swapSides", s.swapSides)
+            .putInt("rotationPauseMin", s.rotationPauseMin)
             .putString("appRules", encodeRules(s.appRules))
             .putString("presets", encodePresets(s.presets))
             .putBoolean("appRulesOn", s.appRulesOn)
@@ -365,6 +369,8 @@ data class Status(
     val battery: Int? = null,
     val cameraLooksToday: Int = 0,
     val cameraSecondsToday: Int = 0,
+    /** You changed rotation yourself: seconds until Awake takes it back, or null. */
+    val rotationHandsOffSec: Int? = null,
 )
 
 object StatusStore {

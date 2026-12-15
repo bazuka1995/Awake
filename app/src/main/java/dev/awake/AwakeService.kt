@@ -55,6 +55,8 @@ class AwakeService : LifecycleService() {
         private const val MAX_ROTATION_LOOK_SEC = 30
         /** Trust the last face direction this long without seeing the face again (e.g. a dark room). */
         private const val HEAD_MEMORY_MS = 10 * 60_000L
+        /** A new face direction only counts if the phone was turned within this long. */
+        private const val TURN_WINDOW_MS = 20_000L
         /** Battery guard: pause camera checks at or above this battery temperature. */
         private const val HOT_C = 42f
 
@@ -91,6 +93,11 @@ class AwakeService : LifecycleService() {
     /** Follow-face checks in a row that found the head pointing the same way. */
     private var steadyLooks = 0
     private var lastDownEdge: Int? = null
+    /** A different direction the face seemed to point; it needs a second matching check (and the phone turned) to count. */
+    private var pendingHead: Int? = null
+    private var pendingCount = 0
+    /** You changed rotation yourself: Awake leaves it alone until then. */
+    private var rotationHandsOffUntil = 0L
     private var fgTypes = -1
     private var cameraNote: String? = null
     private var lastNotif: NotifContent? = null
@@ -173,6 +180,7 @@ class AwakeService : LifecycleService() {
         face = FaceWatcher(this, ::onFace).also { it.onError = { msg -> cameraNote = msg } }
         apps = ForegroundApp(this)
         screen.onTouch = ::onUserTouch
+        screen.onUserRotation = ::onUserRotation
         lastAsleepAt = getSharedPreferences("awake_state", MODE_PRIVATE).getLong("lastAsleepAt", 0)
         screenOn = getSystemService(PowerManager::class.java).isInteractive
         createChannel()
@@ -241,6 +249,37 @@ class AwakeService : LifecycleService() {
         endWarning()
         asleepHold = false
         eyesClosedSince = 0
+    }
+
+    /**
+     * A face check saw your head pointing [h]. Follow face only switches to a new direction when two checks agree
+     * and the phone was actually turned recently: one odd reading while you hold it still can't flip the screen.
+     */
+    private fun updateHead(h: Int, now: Long) {
+        headSeenAt = now
+        val current = headAngle
+        when {
+            current == null && pendingHead == null && h == tilt.downEdge?.times(90) -> { headAngle = h; steadyLooks = 0 }
+            h == current -> { pendingHead = null; pendingCount = 0; steadyLooks++ }
+            else -> {
+                if (h == pendingHead) pendingCount++ else { pendingHead = h; pendingCount = 1 }
+                val turned = now - tilt.lastTurnAt < TURN_WINDOW_MS
+                if (pendingCount >= 2 && (turned || current == null)) {
+                    headAngle = h; pendingHead = null; pendingCount = 0; steadyLooks = 0
+                } else if (pendingCount >= 2) {
+                    Log.d(TAG, "face says $h but the phone hasn't turned: staying at $current")
+                }
+            }
+        }
+    }
+
+    /** You changed rotation yourself (Quick Settings, or the rotate button): leave it to you for a while. */
+    private fun onUserRotation() {
+        val min = settings.rotationPauseMin
+        rotationHandsOffUntil = SystemClock.elapsedRealtime() + min * 60_000L
+        screen.releaseToUser()
+        EventLog.add(LogKind.ROTATE, "You changed rotation yourself: leaving it to you for $min min")
+        evaluate()
     }
 
     private fun endWarning() {
@@ -325,9 +364,7 @@ class AwakeService : LifecycleService() {
         }
         if (r.found) {
             eyesOpen = r.eyesOpen
-            steadyLooks = if (r.headAngle == headAngle) steadyLooks + 1 else 0
-            headAngle = r.headAngle
-            headSeenAt = now
+            updateHead(r.headAngle, now)
             if (r.eyesOpen || !settings.requireEyesOpen) lastFaceAt = now
             lastTooDarkAt = 0
         } else {
@@ -499,7 +536,7 @@ class AwakeService : LifecycleService() {
         // Turning the phone or rolling over: look again right away.
         val edge = tilt.downEdge
         if (edge != null && edge != lastDownEdge) {
-            if (lastDownEdge != null) { lastLookAt = 0; steadyLooks = 0 }
+            if (lastDownEdge != null) { lastLookAt = 0; steadyLooks = 0; pendingHead = null; pendingCount = 0 }
             lastDownEdge = edge
         }
 
@@ -509,6 +546,8 @@ class AwakeService : LifecycleService() {
         val lookForRotation = rotationMode == RotationMode.FACE
         val lookForAsleep = asleepWatch && !asleepHold
         val interval = when {
+            // A new direction was seen once: check again soon to confirm it.
+            lookForRotation && pendingHead != null -> 2
             lookForAwake || lookForAsleep -> s.faceIntervalSec
             // Picture steady: back off (5 s, 10 s, 20 s, 30 s) to save battery during long videos.
             else -> minOf(MAX_ROTATION_LOOK_SEC, s.faceIntervalSec shl minOf(steadyLooks, 4))
@@ -536,9 +575,23 @@ class AwakeService : LifecycleService() {
                 })
             lastOrientation = orientation
         }
-        screen.apply(awake, orientation, watchTouches = s.faceMode || wasAwake)
-        // Also set the system rotation lock: the only thing large screens (the inner display) obey.
-        screen.lockRotation(
+        // You turned rotation yourself a moment ago: hands off until the pause is over.
+        val handsOff = now < rotationHandsOffUntil
+        if (!handsOff && rotationHandsOffUntil > 0) {
+            rotationHandsOffUntil = 0
+            EventLog.add(LogKind.ROTATE, "Taking rotation back over (${rotationMode.label})")
+        }
+        // With "Modify system settings", Awake only sets Android's rotation lock, like you would: apps that ask for a
+        // direction themselves (YouTube's fullscreen, its swipe gestures and Back) still get it. Only Portrait forces
+        // every app through the invisible window, and so does everything without that permission.
+        val forceOrientation = when {
+            handsOff -> ActivityInfo.SCREEN_ORIENTATION_UNSPECIFIED
+            rotationMode == RotationMode.PORTRAIT || !screen.canWriteSettings -> orientation
+            else -> ActivityInfo.SCREEN_ORIENTATION_UNSPECIFIED
+        }
+        screen.apply(awake, forceOrientation, watchTouches = s.faceMode || wasAwake)
+        // The system rotation lock: also the only thing large screens (the inner display) obey.
+        if (!handsOff) screen.lockRotation(
             when (orientation) {
                 ActivityInfo.SCREEN_ORIENTATION_FULL_SENSOR -> ScreenController.AUTO_ROTATE
                 ActivityInfo.SCREEN_ORIENTATION_PORTRAIT -> Surface.ROTATION_0
@@ -600,6 +653,7 @@ class AwakeService : LifecycleService() {
             battery = batteryLevel,
             cameraLooksToday = looksToday,
             cameraSecondsToday = (cameraMsToday / 1000).toInt(),
+            rotationHandsOffSec = if (handsOff) ((rotationHandsOffUntil - now) / 1000).toInt() else null,
         )
         StatusStore.flow.value = status
         // Home screen widget: redraw when what it shows changes.

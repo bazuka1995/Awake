@@ -57,6 +57,7 @@ class ScreenController(private val context: Context) {
         removeOverlay()
         releaseWakeLock()
         lockRotation(null)
+        context.contentResolver.unregisterContentObserver(rotationObserver)
     }
 
     // ----- System rotation lock -----
@@ -75,12 +76,44 @@ class ScreenController(private val context: Context) {
         private const val DIM_OUT_MS = 400L
     }
 
+    /** What Awake last set (accelerometer on/off, locked rotation), to tell its own changes from the user's. */
+    private var expectAccel: Int? = null
+    private var expectUser: Int? = null
+
+    /** Called when someone else (you, in Quick Settings or with the rotate button) changes the rotation setting. */
+    var onUserRotation: (() -> Unit)? = null
+
+    private val rotationObserver = object : android.database.ContentObserver(android.os.Handler(android.os.Looper.getMainLooper())) {
+        override fun onChange(selfChange: Boolean) {
+            val ea = expectAccel ?: return
+            val cr = context.contentResolver
+            val accel = SysSettings.System.getInt(cr, SysSettings.System.ACCELEROMETER_ROTATION, 1)
+            val user = SysSettings.System.getInt(cr, SysSettings.System.USER_ROTATION, 0)
+            if (accel != ea || (ea == 0 && expectUser != null && user != expectUser)) onUserRotation?.invoke()
+        }
+    }
+
+    init {
+        val cr = context.contentResolver
+        cr.registerContentObserver(SysSettings.System.getUriFor(SysSettings.System.ACCELEROMETER_ROTATION), false, rotationObserver)
+        cr.registerContentObserver(SysSettings.System.getUriFor(SysSettings.System.USER_ROTATION), false, rotationObserver)
+    }
+
+    /** You changed rotation yourself: keep your setting (don't put the old one back) and stop setting it. */
+    fun releaseToUser() {
+        expectAccel = null
+        expectUser = null
+        saved.edit().clear().apply()
+    }
+
     /** [rotation] is a Surface.ROTATION_* value, [AUTO_ROTATE], or null to give rotation back to the user. */
     fun lockRotation(rotation: Int?) {
         if (!canWriteSettings) return
         val cr = context.contentResolver
         try {
             if (rotation == null) {
+                expectAccel = null
+                expectUser = null
                 if (saved.contains("accel")) {
                     SysSettings.System.putInt(cr, SysSettings.System.ACCELEROMETER_ROTATION, saved.getInt("accel", 1))
                     SysSettings.System.putInt(cr, SysSettings.System.USER_ROTATION, saved.getInt("user", 0))
@@ -88,6 +121,8 @@ class ScreenController(private val context: Context) {
                 }
                 return
             }
+            expectAccel = if (rotation == AUTO_ROTATE) 1 else 0
+            expectUser = if (rotation == AUTO_ROTATE) null else rotation
             if (!saved.contains("accel")) {
                 saved.edit()
                     .putInt("accel", SysSettings.System.getInt(cr, SysSettings.System.ACCELEROMETER_ROTATION, 1))

@@ -18,6 +18,11 @@ import kotlin.math.sqrt
  *  - proximity: covered while face down on a surface.
  */
 class TiltWatcher(context: Context) : SensorEventListener {
+    companion object {
+        /** Twisting faster than this (rad/s) is turning the phone, not just holding it. */
+        const val TURN_RAD_S = 0.8f
+    }
+
     private val sm = context.getSystemService(SensorManager::class.java)
     private val gravity = sm.getDefaultSensor(Sensor.TYPE_GRAVITY)
     private val accel = sm.getDefaultSensor(Sensor.TYPE_ACCELEROMETER)
@@ -40,6 +45,8 @@ class TiltWatcher(context: Context) : SensorEventListener {
     @Volatile var proximityNear = false; private set
     /** Ambient light in lux, or null without a reading (no sensor, or not started). */
     @Volatile var lux: Float? = null; private set
+    /** elapsedRealtime of the last real turn of the phone (a fast twist, or a different edge pointing down). */
+    @Volatile var lastTurnAt = 0L; private set
     /** Movement above this counts as "in a hand". */
     var threshold = 0.015f
 
@@ -88,7 +95,9 @@ class TiltWatcher(context: Context) : SensorEventListener {
             }
             Sensor.TYPE_GYROSCOPE -> {
                 val (x, y, z) = e.values
-                noteMotion(sqrt(x * x + y * y + z * z))
+                val m = sqrt(x * x + y * y + z * z)
+                noteMotion(m)
+                if (m > TURN_RAD_S) lastTurnAt = SystemClock.elapsedRealtime()
             }
             Sensor.TYPE_LIGHT -> lux = e.values[0]
             Sensor.TYPE_PROXIMITY -> proximityNear = e.values[0] < (proximity?.maximumRange ?: 5f).coerceAtMost(5f)
@@ -112,7 +121,9 @@ class TiltWatcher(context: Context) : SensorEventListener {
         // Which edge points down, when the phone is upright enough for that to mean anything.
         if (deg in 35..145) {
             val a = Math.toDegrees(kotlin.math.atan2(x.toDouble(), y.toDouble())).let { if (it < 0) it + 360 else it }
-            downEdge = (((a + 45) % 360) / 90).toInt()
+            val e = (((a + 45) % 360) / 90).toInt()
+            if (downEdge != null && e != downEdge) lastTurnAt = SystemClock.elapsedRealtime()
+            downEdge = e
         }
     }
 
