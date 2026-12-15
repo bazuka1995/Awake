@@ -1138,6 +1138,10 @@ class AwakeService : LifecycleService() {
                 // The chip counts down by itself.
                 b.setWhen(s.timerEndsAt).setUsesChronometer(true).setChronometerCountDown(true)
             } else b.setShortCriticalText("On")
+        } else {
+            // Android sorts notifications of the same importance newest first and expands the top one. Dated to when the
+            // phone started (the time isn't shown), it sits below the others and starts shrunk when there are any.
+            b.setWhen(System.currentTimeMillis() - SystemClock.elapsedRealtime())
         }
         // Android always shows Live Updates expanded, so keep them compact: no long details then.
         if (s.notifDetails && n.details.isNotEmpty() && !live) b.setStyle(NotificationCompat.BigTextStyle().bigText(n.details))
