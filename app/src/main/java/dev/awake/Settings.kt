@@ -19,6 +19,9 @@ enum class RotationMode(val label: String) {
 }
 
 /** What Awake does while one app is in front. [rotation] null = use the default from the Rotate tab. */
+/** When the status notification shows its icon in the status bar. */
+enum class NotifIcon(val label: String) { ALWAYS("Always"), WHILE_AWAKE("While on"), NEVER("Never") }
+
 data class AppRule(val rotation: RotationMode? = null, val keepOn: Boolean = false)
 
 /** One rule shared by a group of apps, e.g. all video apps. An app's own rule overrides its preset. */
@@ -65,6 +68,14 @@ data class Settings(
     val appRulesOn: Boolean = true,
     /** Keep a status notification up even when nothing is switched on. */
     val statusNotification: Boolean = true,
+    val notifIcon: NotifIcon = NotifIcon.WHILE_AWAKE,
+    /** Higher priority: sits at the top of the shade instead of in "Silent". Never makes a sound. */
+    val notifHighPriority: Boolean = false,
+    /** Status bar icon changes with what is happening (eye = kept on, moon = sleeps normally). */
+    val notifStateIcon: Boolean = true,
+    val notifDetails: Boolean = true,
+    val notifButtons: Boolean = true,
+    val notifOnLockScreen: Boolean = true,
 ) {
     private val anyRules get() = appRules.isNotEmpty() || presets.any { it.apps.isNotEmpty() }
     val needsService get() = keepOn || whileCharging || tiltMode || heldMode || faceMode ||
@@ -118,6 +129,12 @@ object SettingsStore {
             presets = decodePresets(sp.getString("presets", null)),
             appRulesOn = sp.getBoolean("appRulesOn", d.appRulesOn),
             statusNotification = sp.getBoolean("statusNotification", d.statusNotification),
+            notifIcon = NotifIcon.entries.firstOrNull { it.name == sp.getString("notifIcon", null) } ?: d.notifIcon,
+            notifHighPriority = sp.getBoolean("notifHighPriority", d.notifHighPriority),
+            notifStateIcon = sp.getBoolean("notifStateIcon", d.notifStateIcon),
+            notifDetails = sp.getBoolean("notifDetails", d.notifDetails),
+            notifButtons = sp.getBoolean("notifButtons", d.notifButtons),
+            notifOnLockScreen = sp.getBoolean("notifOnLockScreen", d.notifOnLockScreen),
         )
     }
 
@@ -147,6 +164,12 @@ object SettingsStore {
             .putString("presets", encodePresets(s.presets))
             .putBoolean("appRulesOn", s.appRulesOn)
             .putBoolean("statusNotification", s.statusNotification)
+            .putString("notifIcon", s.notifIcon.name)
+            .putBoolean("notifHighPriority", s.notifHighPriority)
+            .putBoolean("notifStateIcon", s.notifStateIcon)
+            .putBoolean("notifDetails", s.notifDetails)
+            .putBoolean("notifButtons", s.notifButtons)
+            .putBoolean("notifOnLockScreen", s.notifOnLockScreen)
             .apply()
         state.value = s
     }
@@ -242,6 +265,15 @@ data class Status(
     val dark: Boolean = false,
     /** Average brightness 0–255 of the last camera look. */
     val cameraBrightness: Int? = null,
+    /** The camera is looking right now, and seconds until the next look (null = not scheduled). */
+    val cameraActive: Boolean = false,
+    val nextLookSec: Int? = null,
+    val proximityNear: Boolean = false,
+    /** Which edge of the phone points up by gravity: 0 top, 90 right, 180 bottom, 270 left; null while flat or unknown. */
+    val phoneUpAngle: Int? = null,
+    val phoneFlat: Boolean = false,
+    /** Wobble above this counts as "in a hand". */
+    val motionThreshold: Float = 0f,
     val faceSecondsAgo: Int? = null,
     val eyesOpen: Boolean? = null,
     /** Which way the user's head points, in degrees clockwise from the top of the phone. */

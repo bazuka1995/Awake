@@ -14,6 +14,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.unit.dp
+import dev.awake.NotifIcon
 import dev.awake.RotationMode
 import dev.awake.Settings
 import dev.awake.SettingsStore
@@ -21,8 +22,8 @@ import dev.awake.Status
 import kotlin.math.roundToInt
 
 enum class Tab(val label: String, val icon: ImageVector) {
-    Wakey("Wakey", Icons.Rounded.Coffee),
-    Kin("KinScreen", Icons.Rounded.Visibility),
+    Eyes("Eyes", Icons.Rounded.Visibility),
+    Hand("Hand", Icons.Rounded.PanTool),
     Rotate("Rotate", Icons.Rounded.ScreenRotation),
     Apps("Apps", Icons.Rounded.Apps),
     App("Settings", Icons.Rounded.Settings),
@@ -42,11 +43,18 @@ data class Perms(
     val askBattery: () -> Unit,
     val askWriteSettings: () -> Unit,
     val askUsageAccess: () -> Unit,
+    val openNotificationSettings: () -> Unit,
 )
 
-/** The scrolling page every tab uses: a big title, a status card, then the tab's groups. */
+/** One live line in a tab's "Right now" card. */
+data class LiveLine(val icon: ImageVector, val text: String)
+
+/**
+ * The scrolling page every tab uses: a big title, the overall status card, the tab's own
+ * "Right now" card (what this section is seeing and deciding), then the tab's settings.
+ */
 @Composable
-fun Page(title: String, status: Status, content: @Composable ColumnScope.() -> Unit) {
+fun Page(title: String, status: Status, live: List<LiveLine> = emptyList(), content: @Composable ColumnScope.() -> Unit) {
     Column(
         Modifier
             .fillMaxSize()
@@ -60,8 +68,178 @@ fun Page(title: String, status: Status, content: @Composable ColumnScope.() -> U
             modifier = Modifier.padding(start = 32.dp, top = 32.dp, bottom = 16.dp),
         )
         StatusCard(status)
+        if (live.isNotEmpty()) LiveCard(live)
         content()
     }
+}
+
+@Composable
+fun LiveCard(lines: List<LiveLine>) {
+    Surface(
+        color = MaterialTheme.colorScheme.secondaryContainer,
+        contentColor = MaterialTheme.colorScheme.onSecondaryContainer,
+        shape = RoundedCornerShape(28.dp),
+        modifier = Modifier.padding(horizontal = 16.dp).padding(top = 8.dp).fillMaxWidth(),
+    ) {
+        Column(Modifier.padding(horizontal = 20.dp, vertical = 16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+            Text("Right now", style = MaterialTheme.typography.labelLarge)
+            lines.forEach { l ->
+                Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                    Icon(l.icon, null, Modifier.size(20.dp))
+                    Text(l.text, style = MaterialTheme.typography.bodyMedium)
+                }
+            }
+        }
+    }
+}
+
+// ---------- What each tab's "Right now" card says ----------
+
+private fun eyeLines(s: Settings, st: Status): List<LiveLine> {
+    if (!st.running) return emptyList()
+    return buildList {
+        add(LiveLine(if (s.keepOn) Icons.Rounded.Lightbulb else Icons.Outlined.Lightbulb,
+            if (s.keepOn) "Keep-on button is on" + (st.timerLeftSec?.let { " · %d:%02d left".format(it / 60, it % 60) } ?: "")
+            else "Keep-on button is off"))
+        if (s.faceMode) {
+            val seen = st.faceSecondsAgo
+            add(LiveLine(Icons.Rounded.Face, when {
+                st.cameraActive -> "Looking for your face now…"
+                st.dark -> "Too dark to see you" + if (s.darkFallback) ", using Hand presence instead" else ""
+                seen == null -> "Haven't seen your face yet"
+                seen < 2 -> "You're looking" + if (st.eyesOpen == false) " (eyes closed)" else ""
+                seen < s.faceGraceSec -> "Last saw you $seen s ago · stays on for ${s.faceGraceSec - seen} s more"
+                else -> "Last saw you $seen s ago · no longer keeping on"
+            }))
+            add(LiveLine(Icons.Rounded.Schedule, when {
+                st.nextLookSec == null && st.dark -> "Not checking: too dark (${st.lux?.let { "%.0f lux".format(it) } ?: "?"})"
+                st.nextLookSec == null && !st.reasons.none { it != "Looking" } -> "Not checking: something else is keeping it on"
+                st.nextLookSec == null -> "Not checking (screen off or no camera access)"
+                else -> "Next check in ${st.nextLookSec} s"
+            }))
+            add(LiveLine(Icons.Rounded.WbIncandescent, listOfNotNull(
+                st.lux?.let { "Light %.0f lux".format(it) }, st.cameraBrightness?.let { "camera brightness $it/255" },
+            ).joinToString(" · ").ifEmpty { "Light: waiting for sensor" }))
+        } else {
+            add(LiveLine(Icons.Rounded.VisibilityOff, "Eye presence is off"))
+        }
+        if (s.whileCharging) add(LiveLine(Icons.Rounded.BatteryChargingFull,
+            if ("Charging" in st.reasons) "Charging: keeping on" else "Not charging"))
+    }
+}
+
+private fun handLines(s: Settings, st: Status): List<LiveLine> {
+    if (!st.running) return emptyList()
+    if (!s.tiltMode && !s.heldMode && !(s.faceMode && s.darkFallback)) return listOf(LiveLine(Icons.Rounded.DoNotTouch, "Hand presence is off"))
+    val t = st.tiltDeg ?: return listOf(LiveLine(Icons.Rounded.Sensors, "Waiting for sensors (screen must be on)"))
+    return buildList {
+        add(LiveLine(Icons.Rounded.Straighten, "Angle $t° · " + when {
+            t < 25 -> "flat, face up"
+            t < 70 -> "tilted towards you"
+            t < 110 -> "upright"
+            t < 155 -> "tilted back, above you"
+            else -> "face down / held above you"
+        } + if (s.tiltMode) (if (t in s.tiltMin..s.tiltMax) " · in your range" else " · outside your range") else ""))
+        add(LiveLine(Icons.Rounded.PanTool, (st.holdState ?: "") +
+            " · wobble %.3f (counts above %.3f)".format(st.motion, st.motionThreshold)))
+        if (st.proximityNear) add(LiveLine(Icons.Rounded.SensorsOff, "Proximity sensor covered"))
+        val keeping = st.reasons.filter { it == "Angle" || it == "In hand" || it == "Dark, in hand" }
+        add(LiveLine(if (keeping.isEmpty()) Icons.Rounded.Bedtime else Icons.Rounded.LightMode,
+            if (keeping.isEmpty()) "Not keeping the screen on" else "Keeping on: ${keeping.joinToString(", ")}"))
+    }
+}
+
+/** How the phone is held, by gravity. */
+private fun phoneWords(up: Int?, flat: Boolean) = when {
+    flat -> "lying flat"
+    up == null -> "in an unknown position"
+    up == 0 -> "upright"
+    up == 180 -> "upside down"
+    else -> "turned sideways"
+}
+
+/** How your eyes line up with the phone. */
+private fun eyeWords(head: Int) = when (head) {
+    0 -> "upright to the phone"
+    180 -> "upside down to the phone"
+    else -> "sideways to the phone"
+}
+
+private fun screenWords(label: String) = when (label) {
+    "Portrait" -> "portrait"
+    "Upside down" -> "upside-down portrait"
+    "Landscape", "Landscape (flipped)" -> "landscape"
+    else -> label.lowercase()
+}
+
+private fun rotateLines(s: Settings, st: Status): List<LiveLine> {
+    if (!st.running) return emptyList()
+    val up = st.phoneUpAngle
+    val flat = st.phoneFlat
+    val screen = screenWords(st.orientationLabel)
+    return buildList {
+        val source = if (st.appRuleActive && st.foregroundLabel != null)
+            "from ${st.foregroundLabel} (${s.ruleSource(st.foregroundApp!!)})" else "your default"
+        add(LiveLine(Icons.Rounded.ScreenRotation, "${st.rotationMode.label}, $source"))
+        when (st.rotationMode) {
+            RotationMode.SYSTEM -> add(LiveLine(Icons.Rounded.PhoneAndroid,
+                "Awake isn't touching rotation; Android's own auto-rotate setting is in charge."))
+            RotationMode.PORTRAIT -> add(LiveLine(Icons.Rounded.StayCurrentPortrait,
+                if (!flat && up != null && up != 0) "The phone is ${phoneWords(up, flat)}, but the screen is held in portrait."
+                else "The screen is held in portrait."))
+            RotationMode.AUTO -> add(LiveLine(Icons.Rounded.ScreenRotation, when {
+                flat -> "The phone is lying flat, so the screen stays the way it was."
+                up == null -> "Auto-rotate: the screen turns with the phone."
+                up == 0 -> "The phone is upright, so the screen is portrait."
+                up == 180 -> "The phone is upside down; auto-rotate usually stays portrait for this."
+                else -> "The phone is turned sideways, so the screen turns to landscape."
+            }))
+            RotationMode.FACE -> {
+                val head = st.headAngle
+                add(LiveLine(Icons.Rounded.PhoneAndroid, "Phone: ${phoneWords(up, flat)}"))
+                add(LiveLine(Icons.Rounded.Visibility,
+                    if (head == null) "Eyes: not seen yet" else "Eyes: ${eyeWords(head)}"))
+                add(LiveLine(Icons.Rounded.AutoAwesome, when {
+                    head == null -> "Going by the phone's position until it sees your face: $screen."
+                    flat -> "The phone is flat, so only your eyes count: $screen."
+                    up == null -> "Showing $screen to match your eyes."
+                    head == up && head == 0 -> "You and the phone are both upright, so it's portrait."
+                    head == up -> "You turned the phone while sitting up, so it rotated to $screen, just like auto-rotate."
+                    head == 0 -> "The phone is ${phoneWords(up, flat)}, but you're lying the same way, " +
+                        "so it stays portrait to your eyes. Auto-rotate would have turned it."
+                    up == 0 -> "The phone is upright but you're lying on your side, so it shows $screen to match your eyes."
+                    else -> "Showing $screen to match your eyes rather than gravity."
+                }))
+                add(LiveLine(Icons.Rounded.Schedule, when {
+                    st.cameraActive -> "Checking your face now…"
+                    st.dark -> "Too dark to see you; keeping the last direction it saw"
+                    st.nextLookSec != null -> "Next face check in ${st.nextLookSec} s (sooner if you turn the phone)"
+                    else -> "Not checking right now"
+                }))
+            }
+        }
+    }
+}
+
+private fun appsLines(s: Settings, st: Status): List<LiveLine> {
+    if (!st.running) return emptyList()
+    if (!s.appRulesOn) return listOf(LiveLine(Icons.Rounded.Apps, "App rules are off"))
+    val pkg = st.foregroundApp ?: return listOf(LiveLine(Icons.Rounded.Apps, "No app detected yet"))
+    val rule = s.ruleFor(pkg)
+    return listOf(
+        LiveLine(Icons.Rounded.Apps, "Open: ${st.foregroundLabel ?: pkg}"),
+        LiveLine(Icons.Rounded.Rule, if (rule == null) "No rule for this app" else
+            "Using ${s.ruleSource(pkg)}: " + listOfNotNull(rule.rotation?.label ?: "default rotation",
+                "keep on".takeIf { rule.keepOn }).joinToString(", ")),
+    )
+}
+
+fun liveLinesFor(tab: Tab, s: Settings, st: Status) = when (tab) {
+    Tab.Eyes -> eyeLines(s, st)
+    Tab.Hand -> handLines(s, st)
+    Tab.Rotate -> rotateLines(s, st)
+    Tab.Apps -> appsLines(s, st)
+    Tab.App -> emptyList()
 }
 
 @Composable
@@ -107,12 +285,12 @@ fun StatusCard(status: Status) {
     status.note?.let { NoteCard(it) }
 }
 
-// ---------- Wakey ----------
+// ---------- Eye presence (keep-on button, looking at the screen, timer) ----------
 
 private val TimerChoices = listOf(0 to "∞", 15 to "15m", 30 to "30m", 60 to "1h", 120 to "2h")
 
 @Composable
-fun WakeyScreen(s: Settings, status: Status) = Page("Wakey", status) {
+fun EyesScreen(s: Settings, status: Status, perms: Perms) = Page("Eye presence", status, eyeLines(s, status)) {
     // The one big button, like Wakey's lightbulb.
     val colors = MaterialTheme.colorScheme
     val bg by animateColorAsState(if (s.keepOn) colors.primary else colors.surfaceContainerHighest,
@@ -131,6 +309,49 @@ fun WakeyScreen(s: Settings, status: Status) = Page("Wakey", status) {
                 style = MaterialTheme.typography.titleLarge)
         }
     }
+    SettingsGroup("Looking at the screen", buildList {
+        add {
+            SwitchRow("Keep on while I'm looking", "Checks the front camera every few seconds for your face",
+                s.faceMode && perms.camera, { v ->
+                    if (v) perms.askCamera { SettingsStore.update { it.copy(faceMode = true) } }
+                    else SettingsStore.update { it.copy(faceMode = false) }
+                }, Icons.Rounded.Face)
+        }
+        if (s.faceMode) {
+            add {
+                SwitchRow("Only when my eyes are open", "Lets the screen sleep if you doze off with the phone in hand",
+                    s.requireEyesOpen, { v -> SettingsStore.update { it.copy(requireEyesOpen = v) } }, Icons.Rounded.RemoveRedEye)
+            }
+            add {
+                var grace by remember(s.faceGraceSec) { mutableFloatStateOf(s.faceGraceSec.toFloat()) }
+                ControlRow("Stay on after looking away", "${grace.roundToInt()} s", null, Icons.Rounded.Timer) {
+                    Slider(value = grace, onValueChange = { grace = it }, valueRange = 5f..120f, steps = 22,
+                        onValueChangeFinished = { SettingsStore.update { it.copy(faceGraceSec = grace.roundToInt()) } })
+                }
+            }
+        }
+        if (s.needsCamera) add {
+            var every by remember(s.faceIntervalSec) { mutableFloatStateOf(s.faceIntervalSec.toFloat()) }
+            ControlRow("Check every", "${every.roundToInt()} s", "Less often saves battery; more often reacts faster. " +
+                "Also used by Follow face rotation.", Icons.Rounded.Schedule) {
+                Slider(value = every, onValueChange = { every = it }, valueRange = 2f..30f, steps = 27,
+                    onValueChangeFinished = { SettingsStore.update { it.copy(faceIntervalSec = every.roundToInt()) } })
+            }
+        }
+        if (s.faceMode) {
+            add {
+                SwitchRow("In the dark, keep on while it's in my hand",
+                    "When it's too dark for the camera, fall back to Hand presence: stays on while you hold it, " +
+                        "sleeps once it's been still for a while",
+                    s.darkFallback, { v -> SettingsStore.update { it.copy(darkFallback = v) } }, Icons.Rounded.DarkMode)
+            }
+        }
+    })
+    Text(
+        "Works best with some light on your face. A green camera dot appears briefly each time it checks.",
+        style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant,
+        modifier = Modifier.padding(horizontal = 32.dp, vertical = 8.dp),
+    )
     SettingsGroup("Keep on for", listOf {
         Column(Modifier.padding(16.dp)) {
             ChoiceGroup(TimerChoices, s.timerMinutes, { m ->
@@ -152,10 +373,10 @@ fun WakeyScreen(s: Settings, status: Status) = Page("Wakey", status) {
     })
 }
 
-// ---------- KinScreen ----------
+// ---------- Hand presence (KinScreen-style) ----------
 
 @Composable
-fun KinScreen(s: Settings, status: Status, perms: Perms) = Page("KinScreen", status) {
+fun HandScreen(s: Settings, status: Status) = Page("Hand presence", status, handLines(s, status)) {
     SettingsGroup("Angle", buildList {
         add {
             SwitchRow("Keep on at certain angles", "Stays on while you hold the phone, sleeps when you put it down flat",
@@ -210,74 +431,11 @@ fun KinScreen(s: Settings, status: Status, perms: Perms) = Page("KinScreen", sta
                     )
                 }
             }
-            add {
-                ActionRow(
-                    "Right now",
-                    listOfNotNull(
-                        status.tiltDeg?.let { "$it°" },
-                        status.holdState,
-                        "movement %.3f".format(status.motion).takeIf { status.tiltDeg != null },
-                    ).joinToString(" · ").ifEmpty { "Waiting for sensors…" },
-                    Icons.Rounded.Sensors,
-                ) {}
-            }
-        }
-    })
-    SettingsGroup("Looking at the screen", buildList {
-        add {
-            SwitchRow("Keep on while I'm looking", "Checks the front camera every few seconds for your face",
-                s.faceMode && perms.camera, { v ->
-                    if (v) perms.askCamera { SettingsStore.update { it.copy(faceMode = true) } }
-                    else SettingsStore.update { it.copy(faceMode = false) }
-                }, Icons.Rounded.Face)
-        }
-        if (s.faceMode) {
-            add {
-                SwitchRow("Only when my eyes are open", "Lets the screen sleep if you doze off with the phone in hand",
-                    s.requireEyesOpen, { v -> SettingsStore.update { it.copy(requireEyesOpen = v) } }, Icons.Rounded.RemoveRedEye)
-            }
-            add {
-                var grace by remember(s.faceGraceSec) { mutableFloatStateOf(s.faceGraceSec.toFloat()) }
-                ControlRow("Stay on after looking away", "${grace.roundToInt()} s", null, Icons.Rounded.Timer) {
-                    Slider(value = grace, onValueChange = { grace = it }, valueRange = 5f..120f, steps = 22,
-                        onValueChangeFinished = { SettingsStore.update { it.copy(faceGraceSec = grace.roundToInt()) } })
-                }
-            }
-            add {
-                val seen = status.faceSecondsAgo
-                ActionRow(
-                    "Last seen",
-                    when {
-                        seen == null -> "No face yet"
-                        seen < 2 -> "Just now" + (status.eyesOpen?.let { if (it) ", eyes open" else ", eyes closed" } ?: "")
-                        else -> "$seen s ago"
-                    },
-                    Icons.Rounded.CenterFocusWeak,
-                ) {}
-            }
-            add {
-                SwitchRow("In the dark, keep on while it's in my hand",
-                    "When it's too dark for the camera, fall back to hand wobble: stays on while you hold it, " +
-                        "sleeps once it's been still for a while",
-                    s.darkFallback, { v -> SettingsStore.update { it.copy(darkFallback = v) } }, Icons.Rounded.DarkMode)
-            }
-            add {
-                ActionRow(
-                    "Light",
-                    listOfNotNull(
-                        status.lux?.let { "%.0f lux".format(it) },
-                        status.cameraBrightness?.let { "camera brightness $it/255" },
-                        if (status.dark) "too dark to see you" else null,
-                    ).joinToString(" · ").ifEmpty { "Waiting for sensors…" },
-                    Icons.Rounded.WbIncandescent,
-                ) {}
-            }
         }
     })
     Text(
-        "These work together: the screen stays on if any one of them says so, and the Wakey switch always wins. " +
-            "With the face check on, Awake also looks for you before letting the screen sleep. " +
-            "The camera works best with some light on your face, and a green camera dot appears briefly each time it checks.",
+        "These work together with Eye presence: the screen stays on if any one of them says so, " +
+            "and the big keep-on button always wins.",
         style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant,
         modifier = Modifier.padding(horizontal = 32.dp, vertical = 12.dp),
     )
@@ -286,7 +444,7 @@ fun KinScreen(s: Settings, status: Status, perms: Perms) = Page("KinScreen", sta
 // ---------- Rotate ----------
 
 @Composable
-fun RotateScreen(s: Settings, status: Status, perms: Perms) = Page("Rotate", status) {
+fun RotateScreen(s: Settings, status: Status, perms: Perms) = Page("Rotate", status, rotateLines(s, status)) {
     if (s.rotation != RotationMode.SYSTEM && !perms.writeSettings) {
         NoteCard("For rotation control on the inner (unfolded) screen, allow \"Modify system settings\" in the Settings tab. " +
             "Android ignores apps' rotation requests on large screens, but still obeys the rotation lock, which Awake then sets for you.")
@@ -319,26 +477,13 @@ fun RotateScreen(s: Settings, status: Status, perms: Perms) = Page("Rotate", sta
             )
         }
     })
-    if (s.rotation == RotationMode.FACE) {
-        SettingsGroup("Follow face", listOf(
-            {
-                ActionRow(
-                    "Your head points",
-                    when (status.headAngle) {
-                        null -> "Not seen yet"
-                        0 -> "To the top of the phone"
-                        90 -> "To the right edge of the phone"
-                        180 -> "To the bottom of the phone"
-                        else -> "To the left edge of the phone"
-                    } + "  →  ${status.orientationLabel}",
-                    Icons.Rounded.Explore,
-                ) {}
-            },
-            {
-                SwitchRow("Swap landscape sides", "Turn on if landscape comes out upside down on your phone",
-                    s.swapSides, { v -> SettingsStore.update { it.copy(swapSides = v) } }, Icons.Rounded.SwapHoriz)
-            },
-        ))
+    val faceUsed = s.rotation == RotationMode.FACE ||
+        (s.appRules.values + s.presets.map { it.rule }).any { it.rotation == RotationMode.FACE }
+    if (faceUsed) {
+        SettingsGroup("Follow face", listOf {
+            SwitchRow("Swap landscape sides", "Turn on if landscape comes out upside down on your phone",
+                s.swapSides, { v -> SettingsStore.update { it.copy(swapSides = v) } }, Icons.Rounded.SwapHoriz)
+        })
     }
 }
 
@@ -377,19 +522,65 @@ fun AppSettingsScreen(s: Settings, status: Status, perms: Perms) = Page("Setting
                 Icons.Rounded.BatterySaver, { granted(perms.batteryUnrestricted, perms.askBattery) }, perms.askBattery)
         },
     ))
-    SettingsGroup("Camera checks", listOf {
-        var every by remember(s.faceIntervalSec) { mutableFloatStateOf(s.faceIntervalSec.toFloat()) }
-        ControlRow("Check every", "${every.roundToInt()} s", "Less often saves battery; more often reacts faster",
-            Icons.Rounded.Schedule) {
-            Slider(value = every, onValueChange = { every = it }, valueRange = 2f..30f, steps = 27,
-                onValueChangeFinished = { SettingsStore.update { it.copy(faceIntervalSec = every.roundToInt()) } })
-        }
-    })
-    SettingsGroup("Notification", listOf {
-        SwitchRow("Always show status", "What's keeping the screen on, the app rule and rotation, with quick buttons. " +
-            "Off: only shown while something is on.",
-            s.statusNotification, { v -> SettingsStore.update { it.copy(statusNotification = v) } }, Icons.Rounded.Info)
-    })
+    SettingsGroup("Notification", listOf(
+        {
+            SwitchRow("Always show status", "What's keeping the screen on, the app rule and rotation, with quick buttons. " +
+                "Off: only shown while something is on.",
+                s.statusNotification, { v -> SettingsStore.update { it.copy(statusNotification = v) } }, Icons.Rounded.Info)
+        },
+        {
+            Column(Modifier.padding(16.dp)) {
+                Text("Status bar icon", style = MaterialTheme.typography.titleMedium)
+                Spacer(Modifier.height(8.dp))
+                ChoiceGroup(NotifIcon.entries.map { it to it.label }, s.notifIcon,
+                    { v -> SettingsStore.update { it.copy(notifIcon = v) } })
+                Text(
+                    when (s.notifIcon) {
+                        NotifIcon.ALWAYS -> "The icon is always in the status bar."
+                        NotifIcon.WHILE_AWAKE -> "The icon only appears while something is keeping the screen on."
+                        NotifIcon.NEVER -> "No icon; the notification sits collapsed at the bottom of the shade."
+                    },
+                    style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    modifier = Modifier.padding(top = 10.dp, start = 4.dp),
+                )
+            }
+        },
+        {
+            SwitchRow("Icon shows what's happening", "An eye while the screen is kept on, a moon while it sleeps normally",
+                s.notifStateIcon, { v -> SettingsStore.update { it.copy(notifStateIcon = v) } }, Icons.Rounded.Visibility,
+                enabled = s.notifIcon != NotifIcon.NEVER)
+        },
+        {
+            Column(Modifier.padding(16.dp)) {
+                Text("Priority", style = MaterialTheme.typography.titleMedium)
+                Spacer(Modifier.height(8.dp))
+                ChoiceGroup(listOf(false to "Low", true to "High"), s.notifHighPriority,
+                    { v -> SettingsStore.update { it.copy(notifHighPriority = v) } })
+                Text(
+                    if (s.notifHighPriority) "Near the top of the shade with your other notifications. Still silent."
+                    else "In the \"Silent\" section at the bottom of the shade.",
+                    style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    modifier = Modifier.padding(top = 10.dp, start = 4.dp),
+                )
+            }
+        },
+        {
+            SwitchRow("Show details", "Every reason, the app rule, rotation, face and phone angle when expanded",
+                s.notifDetails, { v -> SettingsStore.update { it.copy(notifDetails = v) } }, Icons.Rounded.Subject)
+        },
+        {
+            SwitchRow("Show buttons", "Keep on, Rotate and All off",
+                s.notifButtons, { v -> SettingsStore.update { it.copy(notifButtons = v) } }, Icons.Rounded.SmartButton)
+        },
+        {
+            SwitchRow("Show on lock screen", "Off: hidden on the lock screen",
+                s.notifOnLockScreen, { v -> SettingsStore.update { it.copy(notifOnLockScreen = v) } }, Icons.Rounded.Lock)
+        },
+        {
+            ActionRow("More in Android settings", "Sound, vibration, bubbles and other options for this notification",
+                Icons.Rounded.OpenInNew) { perms.openNotificationSettings() }
+        },
+    ))
     SettingsGroup(null, listOf {
         ActionRow("Turn everything off", "Including app rules; your settings are kept for next time", Icons.Rounded.PowerSettingsNew) {
             SettingsStore.update { it.allOff() }

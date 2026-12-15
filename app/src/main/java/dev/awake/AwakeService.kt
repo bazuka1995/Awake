@@ -39,7 +39,9 @@ import kotlinx.coroutines.launch
 class AwakeService : LifecycleService() {
 
     companion object {
-        private const val CHANNEL = "awake"
+        private const val CH_MIN = "status_min"
+        private const val CH_LOW = "status_low"
+        private const val CH_HIGH = "status_high"
         private const val NOTIF_ID = 1
         private const val ACTION_OFF = "dev.awake.OFF"
         private const val ACTION_KEEP = "dev.awake.KEEP"
@@ -87,7 +89,8 @@ class AwakeService : LifecycleService() {
     private var lastDownEdge: Int? = null
     private var fgTypes = -1
     private var cameraNote: String? = null
-    private var lastNotif: Triple<String, String, String>? = null
+    private var lastNotif: NotifContent? = null
+    private var lastNotifKey: Any? = null
 
     private val receiver = object : BroadcastReceiver() {
         override fun onReceive(c: Context, i: Intent) {
@@ -186,7 +189,7 @@ class AwakeService : LifecycleService() {
     /** (Re)enters the foreground, including the camera type only when the camera is needed and allowed. */
     private fun goForeground() {
         val wantCamera = settings.needsCamera && hasCameraPermission
-        val n = buildNotification(lastNotif ?: Triple("Awake", "Starting…", ""))
+        val n = buildNotification(lastNotif ?: NotifContent("Awake", "Starting…", "", false))
         if (Build.VERSION.SDK_INT < 34) {
             if (fgTypes == -1) startForeground(NOTIF_ID, n)
             fgTypes = 0
@@ -249,7 +252,8 @@ class AwakeService : LifecycleService() {
         val watchMotion = s.tiltMode || s.heldMode || (s.faceMode && s.darkFallback)
         val useFace = s.faceMode || rotationMode == RotationMode.FACE
         // The light sensor rides along with the motion sensors; face features want it to skip pointless dark looks.
-        if (screenOn && (watchMotion || useFace)) tilt.start() else tilt.stop()
+        // Also while controlling rotation, so the Rotate tab can say which way the phone is turned.
+        if (screenOn && (watchMotion || useFace || rotationMode != RotationMode.SYSTEM)) tilt.start() else tilt.stop()
         tilt.threshold = when (s.motionSensitivity) { 0 -> 0.03f; 2 -> 0.008f; else -> 0.015f }
 
         val t = tilt.tilt
@@ -347,6 +351,13 @@ class AwakeService : LifecycleService() {
             lux = lux,
             dark = useFace && dark,
             cameraBrightness = lastBrightness,
+            cameraActive = face.isLooking,
+            nextLookSec = if (screenOn && cameraUsable && !luxDark && (lookForAwake || lookForRotation))
+                ((interval * 1000L - (now - lastLookAt)) / 1000).toInt().coerceAtLeast(0) else null,
+            proximityNear = tilt.proximityNear,
+            phoneUpAngle = edge?.times(90),
+            phoneFlat = t != null && t !in 35..145,
+            motionThreshold = tilt.threshold,
             faceSecondsAgo = if (lastFaceAt > 0) ((now - lastFaceAt) / 1000).toInt() else null,
             eyesOpen = eyesOpen,
             headAngle = headAngle,
@@ -380,14 +391,36 @@ class AwakeService : LifecycleService() {
 
     // ----- Status notification -----
 
+    /**
+     * A channel's importance can't change after it's made, so there is one per look:
+     * no status bar icon (min), low (Silent section) and high (top of the shade, still silent).
+     */
     private fun createChannel() {
         val nm = getSystemService(NotificationManager::class.java)
-        nm.createNotificationChannel(
-            NotificationChannel(CHANNEL, "Awake status", NotificationManager.IMPORTANCE_LOW).apply {
-                setShowBadge(false)
-                description = "What is keeping the screen on, and quick controls"
-            }
-        )
+        nm.deleteNotificationChannel("awake") // from earlier versions
+        fun channel(id: String, name: String, importance: Int, desc: String) = NotificationChannel(id, name, importance).apply {
+            setShowBadge(false)
+            setSound(null, null)
+            enableVibration(false)
+            description = desc
+        }
+        nm.createNotificationChannels(listOf(
+            channel(CH_MIN, "Status (no status bar icon)", NotificationManager.IMPORTANCE_MIN,
+                "Used while the status bar icon is hidden"),
+            channel(CH_LOW, "Status (low priority)", NotificationManager.IMPORTANCE_LOW,
+                "In the Silent section of the shade"),
+            channel(CH_HIGH, "Status (high priority)", NotificationManager.IMPORTANCE_DEFAULT,
+                "Near the top of the shade, without sound"),
+        ))
+    }
+
+    private fun channelFor(s: Settings, awake: Boolean): String {
+        val icon = s.notifIcon == NotifIcon.ALWAYS || (s.notifIcon == NotifIcon.WHILE_AWAKE && awake)
+        return when {
+            !icon -> CH_MIN
+            s.notifHighPriority -> CH_HIGH
+            else -> CH_LOW
+        }
     }
 
     private fun screenTimeoutText(): String {
@@ -434,13 +467,19 @@ class AwakeService : LifecycleService() {
             if (st.tiltDeg != null && st.holdState != null) add("Phone: ${st.tiltDeg}°, ${st.holdState.lowercase()}")
             st.note?.let { add(it) }
         }
-        val n = Triple(title, short, lines.joinToString("\n"))
-        if (n == lastNotif) return
+        val n = NotifContent(title, short, lines.joinToString("\n"), st.awake)
+        // Rebuild only when something shown changes (text, look settings, or the buttons' labels).
+        val key = listOf(n, s.notifIcon, s.notifHighPriority, s.notifStateIcon, s.notifDetails, s.notifButtons,
+            s.notifOnLockScreen, s.keepOn, st.rotationMode)
+        if (key == lastNotifKey) return
+        lastNotifKey = key
         lastNotif = n
         getSystemService(NotificationManager::class.java).notify(NOTIF_ID, buildNotification(n))
     }
 
-    private fun buildNotification(n: Triple<String, String, String>): Notification {
+    private data class NotifContent(val title: String, val short: String, val details: String, val awake: Boolean)
+
+    private fun buildNotification(n: NotifContent): Notification {
         val s = SettingsStore.value
         fun action(a: String, code: Int) = PendingIntent.getService(this, code,
             Intent(this, AwakeService::class.java).setAction(a), PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT)
@@ -448,15 +487,26 @@ class AwakeService : LifecycleService() {
             PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT)
         val rotation = StatusStore.flow.value.rotationMode
         val nextRotation = RotationMode.entries[(rotation.ordinal + 1) % RotationMode.entries.size]
-        return NotificationCompat.Builder(this, CHANNEL)
-            .setSmallIcon(R.drawable.ic_awake)
-            .setContentTitle(n.first)
-            .setContentText(n.second)
-            .setStyle(NotificationCompat.BigTextStyle().bigText(n.third.ifEmpty { n.second }))
+        val b = NotificationCompat.Builder(this, channelFor(s, n.awake))
+            .setSmallIcon(if (s.notifStateIcon && !n.awake) R.drawable.ic_sleep else R.drawable.ic_awake)
+            .setContentTitle(n.title)
+            .setContentText(n.short)
             .setContentIntent(open)
-            .addAction(0, if (s.keepOn) "Stop keeping on" else "Keep on", action(ACTION_KEEP, 1))
-            .addAction(0, "Rotate: ${nextRotation.label}", action(ACTION_ROTATE, 2))
-            .addAction(0, "All off", action(ACTION_OFF, 3))
+            .setVisibility(if (s.notifOnLockScreen) NotificationCompat.VISIBILITY_PUBLIC else NotificationCompat.VISIBILITY_SECRET)
+            .setPriority(
+                when (channelFor(s, n.awake)) {
+                    CH_MIN -> NotificationCompat.PRIORITY_MIN
+                    CH_HIGH -> NotificationCompat.PRIORITY_DEFAULT
+                    else -> NotificationCompat.PRIORITY_LOW
+                }
+            )
+        if (s.notifDetails && n.details.isNotEmpty()) b.setStyle(NotificationCompat.BigTextStyle().bigText(n.details))
+        if (s.notifButtons) {
+            b.addAction(0, if (s.keepOn) "Stop keeping on" else "Keep on", action(ACTION_KEEP, 1))
+                .addAction(0, "Rotate: ${nextRotation.label}", action(ACTION_ROTATE, 2))
+                .addAction(0, "All off", action(ACTION_OFF, 3))
+        }
+        return b
             .setOngoing(true)
             .setOnlyAlertOnce(true)
             .setSilent(true)

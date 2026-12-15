@@ -68,7 +68,7 @@ private fun ruleSummary(r: AppRule) = listOfNotNull(
 ).joinToString(" · ")
 
 @Composable
-fun AppsScreen(s: Settings, status: Status, perms: Perms) = Page("Apps", status) {
+fun AppsScreen(s: Settings, status: Status, perms: Perms) = Page("Apps", status, liveLinesFor(Tab.Apps, s, status)) {
     val context = LocalContext.current
     var editingApp by remember { mutableStateOf<String?>(null) }
     var editingPreset by remember { mutableStateOf<String?>(null) }

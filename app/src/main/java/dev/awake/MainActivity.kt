@@ -59,7 +59,7 @@ class MainActivity : ComponentActivity() {
     private fun AwakeUi() {
         val settings by SettingsStore.flow.collectAsStateWithLifecycle()
         val status by StatusStore.flow.collectAsStateWithLifecycle()
-        var tab by rememberSaveable { mutableStateOf(Tab.Wakey) }
+        var tab by rememberSaveable { mutableStateOf(Tab.Eyes) }
 
         // Re-check permissions whenever we come back from a system settings page.
         var resumes by remember { mutableIntStateOf(0) }
@@ -95,6 +95,9 @@ class MainActivity : ComponentActivity() {
                     if (Build.VERSION.SDK_INT >= 33) notifLauncher.launch(Manifest.permission.POST_NOTIFICATIONS)
                 },
                 askBattery = { requestBatteryExemption() },
+                openNotificationSettings = {
+                    startActivity(Intent(SysSettings.ACTION_APP_NOTIFICATION_SETTINGS).putExtra(SysSettings.EXTRA_APP_PACKAGE, packageName))
+                },
                 askUsageAccess = {
                     startActivity(Intent(SysSettings.ACTION_USAGE_ACCESS_SETTINGS, Uri.parse("package:$packageName")))
                 },
@@ -119,8 +122,8 @@ class MainActivity : ComponentActivity() {
                 label = "tab",
             ) { current ->
                 when (current) {
-                    Tab.Wakey -> WakeyScreen(settings, status)
-                    Tab.Kin -> KinScreen(settings, status, perms)
+                    Tab.Eyes -> EyesScreen(settings, status, perms)
+                    Tab.Hand -> HandScreen(settings, status)
                     Tab.Rotate -> RotateScreen(settings, status, perms)
                     Tab.Apps -> AppsScreen(settings, status, perms)
                     Tab.App -> AppSettingsScreen(settings, status, perms)
