@@ -2,6 +2,8 @@ package dev.awake
 
 import android.content.Context
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.collectAsState
+import androidx.compose.runtime.getValue
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.glance.ColorFilter
@@ -46,7 +48,12 @@ class AwakeWidget : GlanceAppWidget() {
 
     override suspend fun provideGlance(context: Context, id: GlanceId) {
         SettingsStore.init(context)
-        provideContent { GlanceTheme { Content(SettingsStore.value, StatusStore.flow.value) } }
+        provideContent {
+            // Follow both live, so taps and status changes redraw it straight away.
+            val s by SettingsStore.flow.collectAsState()
+            val st by StatusStore.flow.collectAsState()
+            GlanceTheme { Content(s, st) }
+        }
     }
 
     companion object {
