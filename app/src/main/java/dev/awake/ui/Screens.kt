@@ -63,6 +63,8 @@ fun Page(title: String, status: Status, live: List<LiveLine> = emptyList(), cont
     val pillShown = LocalPillShown.current
     val atBottom = !scroll.canScrollForward
     LaunchedEffect(atBottom) { if (atBottom) pillShown?.value = true }
+    var history by remember { mutableStateOf(false) }
+    if (history) HistorySheet { history = false }
     Column(
         Modifier
             .fillMaxSize()
@@ -75,7 +77,7 @@ fun Page(title: String, status: Status, live: List<LiveLine> = emptyList(), cont
             style = MaterialTheme.typography.displaySmall,
             modifier = Modifier.padding(start = 32.dp, top = 32.dp, bottom = 16.dp),
         )
-        StatusCard(status)
+        StatusCard(status) { history = true }
         if (live.isNotEmpty()) LiveCard(live)
         content()
     }
@@ -131,6 +133,8 @@ private fun eyeLines(s: Settings, st: Status): List<LiveLine> {
         } else {
             add(LiveLine(Icons.Rounded.VisibilityOff, "Eye presence is off"))
         }
+        st.warningSec?.let { add(LiveLine(Icons.Rounded.BrightnessLow, "Dimmed: sleeping in $it s unless you touch or look")) }
+        st.asleepText?.let { add(LiveLine(Icons.Rounded.Hotel, it)) }
         if (s.whileCharging) add(LiveLine(Icons.Rounded.BatteryChargingFull,
             if ("Charging" in st.reasons) "Charging: keeping on" else "Not charging"))
     }
@@ -187,8 +191,9 @@ private fun rotateLines(s: Settings, st: Status): List<LiveLine> {
     val screen = screenWords(st.orientationLabel)
     return buildList {
         val source = if (st.appRuleActive && st.foregroundLabel != null)
-            "from ${st.foregroundLabel} (${s.ruleSource(st.foregroundApp!!)})" else "your default"
+            "from ${st.foregroundLabel} (${s.ruleSource(st.foregroundApp!!)})" else if (st.unfolded && s.unfoldedRotation != null) "inner screen" else "your default"
         add(LiveLine(Icons.Rounded.ScreenRotation, "${st.rotationMode.label}, $source"))
+        if (st.unfolded && s.unfoldedRotation != null && !st.appRuleActive) add(LiveLine(Icons.Rounded.MenuBook, "Unfolded: using the inner-screen setting"))
         when (st.rotationMode) {
             RotationMode.SYSTEM -> add(LiveLine(Icons.Rounded.PhoneAndroid,
                 "Awake isn't touching rotation; Android's own auto-rotate setting is in charge."))
@@ -242,16 +247,28 @@ private fun appsLines(s: Settings, st: Status): List<LiveLine> {
     )
 }
 
+private fun settingsLines(s: Settings, st: Status): List<LiveLine> {
+    if (!st.running) return emptyList()
+    return buildList {
+        if (s.schedules.any { it.enabled } && s.schedulesOn) add(LiveLine(Icons.Rounded.Event,
+            if (st.activeSchedules.isEmpty()) "No schedule active right now" else "Schedule on: ${st.activeSchedules.joinToString()}"))
+        add(LiveLine(Icons.Rounded.PhotoCamera, "Camera checks today: ${st.cameraLooksToday}" +
+            (st.battery?.let { " · battery $it%" } ?: "")))
+        st.batteryGuardReason?.let { add(LiveLine(Icons.Rounded.BatterySaver, "Battery guard: camera paused ($it)")) }
+        if (st.unfolded) add(LiveLine(Icons.Rounded.MenuBook, "Unfolded"))
+    }
+}
+
 fun liveLinesFor(tab: Tab, s: Settings, st: Status) = when (tab) {
     Tab.Eyes -> eyeLines(s, st)
     Tab.Hand -> handLines(s, st)
     Tab.Rotate -> rotateLines(s, st)
     Tab.Apps -> appsLines(s, st)
-    Tab.App -> emptyList()
+    Tab.App -> settingsLines(s, st)
 }
 
 @Composable
-fun StatusCard(status: Status) {
+fun StatusCard(status: Status, onClick: () -> Unit = {}) {
     val colors = MaterialTheme.colorScheme
     val awake = status.running && status.awake
     val container by animateColorAsState(
@@ -259,6 +276,7 @@ fun StatusCard(status: Status) {
         MaterialTheme.motionScheme.defaultEffectsSpec(), label = "status",
     )
     Surface(
+        onClick = onClick,
         color = container,
         shape = RoundedCornerShape(HeroCorner),
         modifier = Modifier.padding(horizontal = 16.dp).fillMaxWidth(),
@@ -270,10 +288,11 @@ fun StatusCard(status: Status) {
                 tint = if (awake) colors.onPrimaryContainer else colors.onSurfaceVariant,
             )
             Spacer(Modifier.width(16.dp))
-            Column {
+            Column(Modifier.weight(1f)) {
                 Text(
                     when {
                         !status.running -> "Everything is off"
+                        status.warningSec != null -> "Sleeping in ${status.warningSec} s"
                         awake -> "Screen staying on"
                         else -> "Screen sleeps normally"
                     },
@@ -288,6 +307,7 @@ fun StatusCard(status: Status) {
                     Text(details.joinToString("  •  "), style = MaterialTheme.typography.bodyMedium)
                 }
             }
+            Icon(Icons.Rounded.History, "History", tint = if (awake) colors.onPrimaryContainer else colors.onSurfaceVariant)
         }
     }
     status.note?.let { NoteCard(it) }
@@ -360,6 +380,8 @@ fun EyesScreen(s: Settings, status: Status, perms: Perms) = Page("Eye presence",
         style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant,
         modifier = Modifier.padding(horizontal = 32.dp, vertical = 8.dp),
     )
+    WarnGroup(s)
+    AsleepGroup(s, perms)
     SettingsGroup("Keep on for", listOf {
         Column(Modifier.padding(16.dp)) {
             ChoiceGroup(TimerChoices, s.timerMinutes, { m ->
@@ -385,6 +407,13 @@ fun EyesScreen(s: Settings, status: Status, perms: Perms) = Page("Eye presence",
 
 @Composable
 fun HandScreen(s: Settings, status: Status) = Page("Hand presence", status, handLines(s, status)) {
+    var wizard by remember { mutableStateOf(false) }
+    if (wizard) CalibrationWizard(s) { wizard = false }
+    SettingsGroup(null, listOf {
+        ActionRow("Set up for how you hold it", if (s.customMotionThreshold > 0f) "Calibrated. Run again any time." else
+            "Three quick steps: in your hand, put down, and lying back. Fixes the screen turning off while you hold it above you.",
+            Icons.Rounded.Tune, { Icon(Icons.Rounded.ChevronRight, null) }) { wizard = true }
+    })
     SettingsGroup("Angle", buildList {
         add {
             SwitchRow("Keep on at certain angles", "Stays on while you hold the phone, sleeps when you put it down flat",
@@ -431,9 +460,10 @@ fun HandScreen(s: Settings, status: Status) = Page("Hand presence", status, hand
                     Text("Hand-wobble sensitivity", style = MaterialTheme.typography.titleMedium)
                     Spacer(Modifier.height(8.dp))
                     ChoiceGroup(listOf(0 to "Low", 1 to "Medium", 2 to "High"), s.motionSensitivity,
-                        { v -> SettingsStore.update { it.copy(motionSensitivity = v) } })
+                        { v -> SettingsStore.update { it.copy(motionSensitivity = v, customMotionThreshold = 0f) } })
                     Text(
-                        "Higher notices a steadier hand, but may also think a phone on a wobbly bed is held.",
+                        if (s.customMotionThreshold > 0f) "Using your calibration (%.4f). Pick one of these to go back to a preset.".format(s.customMotionThreshold)
+                        else "Higher notices a steadier hand, but may also think a phone on a wobbly bed is held.",
                         style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant,
                         modifier = Modifier.padding(top = 10.dp, start = 4.dp),
                     )
@@ -453,7 +483,7 @@ fun HandScreen(s: Settings, status: Status) = Page("Hand presence", status, hand
 
 @Composable
 fun RotateScreen(s: Settings, status: Status, perms: Perms) = Page("Rotate", status, rotateLines(s, status)) {
-    if (s.rotation != RotationMode.SYSTEM && !perms.writeSettings) {
+    if ((s.rotation != RotationMode.SYSTEM || (s.unfoldedRotation ?: RotationMode.SYSTEM) != RotationMode.SYSTEM) && !perms.writeSettings) {
         NoteCard("For rotation control on the inner (unfolded) screen, allow \"Modify system settings\" in the Settings tab. " +
             "Android ignores apps' rotation requests on large screens, but still obeys the rotation lock, which Awake then sets for you.")
     }
@@ -485,7 +515,8 @@ fun RotateScreen(s: Settings, status: Status, perms: Perms) = Page("Rotate", sta
             )
         }
     })
-    val faceUsed = s.rotation == RotationMode.FACE ||
+    UnfoldedGroup(s, status, perms)
+    val faceUsed = s.rotation == RotationMode.FACE || s.unfoldedRotation == RotationMode.FACE ||
         (s.appRules.values + s.presets.map { it.rule }).any { it.rotation == RotationMode.FACE }
     if (faceUsed) {
         SettingsGroup("Follow face", listOf {
@@ -498,7 +529,7 @@ fun RotateScreen(s: Settings, status: Status, perms: Perms) = Page("Rotate", sta
 // ---------- App settings ----------
 
 @Composable
-fun AppSettingsScreen(s: Settings, status: Status, perms: Perms) = Page("Settings", status) {
+fun AppSettingsScreen(s: Settings, status: Status, perms: Perms) = Page("Settings", status, settingsLines(s, status)) {
     @Composable
     fun granted(ok: Boolean, ask: () -> Unit) {
         if (ok) Icon(Icons.Rounded.CheckCircle, "Allowed", tint = MaterialTheme.colorScheme.primary)
@@ -585,10 +616,24 @@ fun AppSettingsScreen(s: Settings, status: Status, perms: Perms) = Page("Setting
                 s.notifOnLockScreen, { v -> SettingsStore.update { it.copy(notifOnLockScreen = v) } }, Icons.Rounded.Lock)
         },
         {
+            SwitchRow("Show as a Live Update", "Android 16+: a chip in the status bar with what is keeping the screen on " +
+                "(\"Looking\", \"12:30\", \"Dim 3s\"). Island-style apps that show Live Updates pick it up too. " +
+                "If it doesn't appear, allow \"Live updates\" for Awake in Android settings.",
+                s.notifLiveUpdate, { v -> SettingsStore.update { it.copy(notifLiveUpdate = v) } }, Icons.Rounded.Bolt)
+        },
+        {
             ActionRow("More in Android settings", "Sound, vibration, bubbles and other options for this notification",
                 Icons.Rounded.OpenInNew) { perms.openNotificationSettings() }
         },
     ))
+    SchedulesGroup(s, status)
+    BatteryGroup(s, status)
+    var history by remember { mutableStateOf(false) }
+    if (history) HistorySheet { history = false }
+    SettingsGroup("History", listOf {
+        ActionRow("Why did my screen turn off?", "Every decision Awake made, newest first. Also opens from the status card.",
+            Icons.Rounded.History, { Icon(Icons.Rounded.ChevronRight, null) }) { history = true }
+    })
     SettingsGroup(null, listOf {
         ActionRow("Turn everything off", "Including app rules; your settings are kept for next time", Icons.Rounded.PowerSettingsNew) {
             SettingsStore.update { it.allOff() }

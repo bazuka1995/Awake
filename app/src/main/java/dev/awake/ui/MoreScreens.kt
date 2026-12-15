@@ -1,0 +1,503 @@
+package dev.awake.ui
+
+import android.Manifest
+import android.annotation.SuppressLint
+import android.content.Context
+import android.content.pm.PackageManager
+import android.location.Location
+import android.location.LocationManager
+import android.os.Build
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.rounded.*
+import androidx.compose.material3.*
+import androidx.compose.runtime.*
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.unit.dp
+import androidx.core.content.ContextCompat
+import dev.awake.EventLog
+import dev.awake.LogKind
+import dev.awake.Overrides
+import dev.awake.RotationMode
+import dev.awake.Schedule
+import dev.awake.Scheduler
+import dev.awake.Settings
+import dev.awake.SettingsStore
+import dev.awake.Status
+import dev.awake.Sun
+import dev.awake.TiltWatcher
+import dev.awake.Trigger
+import dev.awake.TriggerKind
+import kotlinx.coroutines.delay
+import java.text.DateFormat
+import java.util.Calendar
+import java.util.Date
+import java.util.UUID
+import kotlin.math.roundToInt
+import kotlin.math.sqrt
+
+private fun secText(sec: Int) = when {
+    sec < 60 -> "$sec s"
+    sec % 60 == 0 -> "${sec / 60} min"
+    else -> "${sec / 60} min ${sec % 60} s"
+}
+
+@Composable
+private fun Hint(text: String) = Text(
+    text, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant,
+    modifier = Modifier.padding(top = 10.dp, start = 4.dp),
+)
+
+// ===================== History =====================
+
+private fun LogKind.icon(): ImageVector = when (this) {
+    LogKind.ON -> Icons.Rounded.LightMode
+    LogKind.OFF -> Icons.Rounded.Bedtime
+    LogKind.WARN -> Icons.Rounded.BrightnessLow
+    LogKind.ROTATE -> Icons.Rounded.ScreenRotation
+    LogKind.APP -> Icons.Rounded.Apps
+    LogKind.SLEEP -> Icons.Rounded.Hotel
+    LogKind.SCHEDULE -> Icons.Rounded.Event
+    LogKind.INFO -> Icons.Rounded.Info
+}
+
+/** "Why did my screen turn off?": every decision, newest first. */
+@Composable
+fun HistorySheet(onDismiss: () -> Unit) {
+    val entries by EventLog.entries.collectAsState()
+    var onlyOff by remember { mutableStateOf(false) }
+    val shown = if (onlyOff) entries.filter { it.kind == LogKind.OFF || it.kind == LogKind.WARN || it.kind == LogKind.SLEEP } else entries
+    val time = remember { DateFormat.getTimeInstance(DateFormat.SHORT) }
+    val day = remember { DateFormat.getDateInstance(DateFormat.MEDIUM) }
+    ModalBottomSheet(onDismissRequest = onDismiss) {
+        Row(Modifier.padding(horizontal = 24.dp), verticalAlignment = Alignment.CenterVertically) {
+            Text("History", style = MaterialTheme.typography.headlineSmall, modifier = Modifier.weight(1f))
+            TextButton(onClick = { EventLog.clear() }) { Text("Clear") }
+        }
+        Row(Modifier.padding(horizontal = 24.dp, vertical = 8.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            FilterChip(!onlyOff, { onlyOff = false }, { Text("Everything") })
+            FilterChip(onlyOff, { onlyOff = true }, { Text("Why it turned off") })
+        }
+        if (shown.isEmpty()) {
+            Text("Nothing yet. Decisions show up here as they happen.", style = MaterialTheme.typography.bodyMedium,
+                color = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.padding(24.dp))
+        }
+        LazyColumn(contentPadding = PaddingValues(start = 16.dp, end = 16.dp, bottom = 32.dp)) {
+            var lastDay = ""
+            shown.forEachIndexed { i, e ->
+                val d = day.format(Date(e.at))
+                if (d != lastDay) {
+                    lastDay = d
+                    item(key = "day$i") {
+                        Text(d, style = MaterialTheme.typography.titleSmall, color = MaterialTheme.colorScheme.primary,
+                            modifier = Modifier.padding(start = 8.dp, top = 16.dp, bottom = 4.dp))
+                    }
+                }
+                item(key = "e$i${e.at}") {
+                Row(Modifier.padding(8.dp), horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                    Icon(e.kind.icon(), null, Modifier.size(20.dp), tint = when (e.kind) {
+                        LogKind.OFF, LogKind.SLEEP -> MaterialTheme.colorScheme.error
+                        LogKind.ON -> MaterialTheme.colorScheme.primary
+                        else -> MaterialTheme.colorScheme.onSurfaceVariant
+                    })
+                    Column {
+                        Text(e.text, style = MaterialTheme.typography.bodyMedium)
+                        Text(time.format(Date(e.at)), style = MaterialTheme.typography.labelSmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant)
+                    }
+                }
+                }
+            }
+        }
+    }
+}
+
+// ===================== Eye presence extras =====================
+
+@Composable
+fun WarnGroup(s: Settings) = SettingsGroup("Before sleeping", buildList {
+    add {
+        SwitchRow("Dim first", "When nothing is keeping it on any more, dim for a moment before the screen goes off. " +
+            "Touch it or look at it to keep it on.",
+            s.warnBeforeSleep, { v -> SettingsStore.update { it.copy(warnBeforeSleep = v) } }, Icons.Rounded.BrightnessLow)
+    }
+    if (s.warnBeforeSleep) add {
+        var sec by remember(s.warnSec) { mutableFloatStateOf(s.warnSec.toFloat()) }
+        ControlRow("Dim for", "${sec.roundToInt()} s", null, Icons.Rounded.Timer) {
+            Slider(value = sec, onValueChange = { sec = it }, valueRange = 2f..15f, steps = 12,
+                onValueChangeFinished = { SettingsStore.update { it.copy(warnSec = sec.roundToInt()) } })
+        }
+    }
+})
+
+@Composable
+fun AsleepGroup(s: Settings, perms: Perms) = SettingsGroup("Falling asleep", buildList {
+    add {
+        SwitchRow("Pause when I fall asleep",
+            "While a video or music plays, checks your eyes. If they stay closed, it pauses playback and lets the screen sleep.",
+            s.asleepMode && perms.camera, { v ->
+                if (v) perms.askCamera { SettingsStore.update { it.copy(asleepMode = true) } }
+                else SettingsStore.update { it.copy(asleepMode = false) }
+            }, Icons.Rounded.Hotel)
+    }
+    if (s.asleepMode) add {
+        var sec by remember(s.asleepSec) { mutableFloatStateOf(s.asleepSec.toFloat()) }
+        ControlRow("Eyes closed for", secText(sec.roundToInt()),
+            "Shorter reacts sooner, but may pause during a long blink or when you look down", Icons.Rounded.HourglassBottom) {
+            Slider(value = sec, onValueChange = { sec = (it / 15).roundToInt() * 15f }, valueRange = 15f..300f, steps = 18,
+                onValueChangeFinished = { SettingsStore.update { it.copy(asleepSec = sec.roundToInt()) } })
+        }
+    }
+})
+
+// ===================== Rotate: inner screen =====================
+
+@Composable
+fun UnfoldedGroup(s: Settings, status: Status, perms: Perms) = SettingsGroup("Inner screen (unfolded)", listOf(
+    {
+        Column(Modifier.padding(16.dp)) {
+            Text("Rotation when unfolded", style = MaterialTheme.typography.titleMedium)
+            Spacer(Modifier.height(8.dp))
+            ChoiceGroup(
+                listOf(null to "Same", RotationMode.SYSTEM to "System", RotationMode.AUTO to "Auto",
+                    RotationMode.PORTRAIT to "Portrait", RotationMode.FACE to "Face"),
+                s.unfoldedRotation,
+                { mode ->
+                    if (mode == RotationMode.FACE) perms.askCamera { SettingsStore.update { it.copy(unfoldedRotation = mode) } }
+                    else SettingsStore.update { it.copy(unfoldedRotation = mode) }
+                    if (mode != null && mode != RotationMode.SYSTEM && !perms.writeSettings) perms.askWriteSettings()
+                },
+            )
+            Hint(
+                (if (s.unfoldedRotation == null) "Unfolded uses the same rotation as folded."
+                else "Unfolded uses ${s.unfoldedRotation.label}; folded uses ${s.rotation.label}. App rules still win.") +
+                    if (status.running) "\nRight now: " + (if (status.unfolded) "unfolded" else "folded") else ""
+            )
+        }
+    },
+    {
+        SwitchRow("Keep on while unfolded", "Reading or watching on the big screen: never sleeps while it's open",
+            s.unfoldedKeepOn, { v -> SettingsStore.update { it.copy(unfoldedKeepOn = v) } }, Icons.Rounded.MenuBook)
+    },
+))
+
+// ===================== Settings: battery guard =====================
+
+@Composable
+fun BatteryGroup(s: Settings, status: Status) = SettingsGroup("Battery guard", buildList {
+    add {
+        SwitchRow("Pause camera checks to save battery",
+            "Below a battery level (unless charging), or when the phone is hot. Hand presence still works.",
+            s.batteryGuard, { v -> SettingsStore.update { it.copy(batteryGuard = v) } }, Icons.Rounded.BatterySaver)
+    }
+    if (s.batteryGuard) add {
+        var min by remember(s.minBattery) { mutableFloatStateOf(s.minBattery.toFloat()) }
+        ControlRow("Lowest battery for the camera", "${min.roundToInt()}%", null, Icons.Rounded.Battery3Bar) {
+            Slider(value = min, onValueChange = { min = it }, valueRange = 5f..50f, steps = 8,
+                onValueChangeFinished = { SettingsStore.update { it.copy(minBattery = min.roundToInt()) } })
+        }
+    }
+    if (status.running) add {
+        ActionRow("Camera use today",
+            "${status.cameraLooksToday} checks, ${secText(status.cameraSecondsToday)} in total" +
+                (status.battery?.let { " · battery $it%" } ?: "") +
+                (status.batteryGuardReason?.let { "\nPaused: $it" } ?: ""),
+            Icons.Rounded.PhotoCamera) {}
+    }
+})
+
+// ===================== Settings: schedules =====================
+
+private val DayLetters = listOf(Calendar.SUNDAY to "S", Calendar.MONDAY to "M", Calendar.TUESDAY to "T",
+    Calendar.WEDNESDAY to "W", Calendar.THURSDAY to "T", Calendar.FRIDAY to "F", Calendar.SATURDAY to "S")
+
+private fun daysText(days: Set<Int>) = when {
+    days.size == 7 -> "Every day"
+    days == setOf(Calendar.SATURDAY, Calendar.SUNDAY) -> "Weekends"
+    days == (Calendar.MONDAY..Calendar.FRIDAY).toSet() -> "Weekdays"
+    days.isEmpty() -> "Never"
+    else -> listOf("Sun", "Mon", "Tue", "Wed", "Thu", "Fri", "Sat").filterIndexed { i, _ -> (i + 1) in days }.joinToString()
+}
+
+private fun changesText(o: Overrides) = buildList {
+    fun onOff(name: String, v: Boolean?) { if (v != null) add("$name ${if (v) "on" else "off"}") }
+    onOff("Keep on", o.keepOn); onOff("Eye presence", o.faceMode); onOff("Falling asleep", o.asleepMode)
+    onOff("In hand", o.heldMode); onOff("Angle", o.tiltMode)
+    o.rotation?.let { add("Rotation ${it.label}") }
+}.joinToString().ifEmpty { "No changes" }
+
+private fun newSchedule() = Schedule(
+    id = UUID.randomUUID().toString(), name = "Bedtime",
+    start = Trigger(TriggerKind.SUNSET), end = Trigger(TriggerKind.ASLEEP),
+    changes = Overrides(faceMode = true, asleepMode = true, rotation = RotationMode.FACE),
+)
+
+@Composable
+fun SchedulesGroup(s: Settings, status: Status) {
+    var editing by remember { mutableStateOf<Schedule?>(null) }
+    SettingsGroup("Schedules", buildList {
+        add {
+            SwitchRow("Schedules", if (status.activeSchedules.isEmpty()) "Change settings at certain times: from a time, sunrise or sunset, until a time or until you fall asleep"
+                else "Active now: ${status.activeSchedules.joinToString()}",
+                s.schedulesOn, { v -> SettingsStore.update { it.copy(schedulesOn = v) } }, Icons.Rounded.Event)
+        }
+        s.schedules.forEach { sc ->
+            add {
+                ActionRow(sc.name,
+                    "${Scheduler.describe(sc.start)} until ${Scheduler.describe(sc.end)} · ${daysText(sc.days)}\n${changesText(sc.changes)}",
+                    if (sc.name in status.activeSchedules) Icons.Rounded.EventAvailable else Icons.Rounded.Schedule,
+                    trailing = {
+                        Switch(sc.enabled, { v ->
+                            SettingsStore.update { st -> st.copy(schedules = st.schedules.map { if (it.id == sc.id) it.copy(enabled = v) else it }) }
+                        })
+                    },
+                ) { editing = sc }
+            }
+        }
+        add { ActionRow("New schedule", "Starts as a bedtime example you can change", Icons.Rounded.Add) { editing = newSchedule() } }
+    })
+    editing?.let { sc -> ScheduleSheet(sc, s, onDismiss = { editing = null }) }
+}
+
+@Composable
+private fun TriggerEditor(label: String, t: Trigger, allowAsleep: Boolean, onChange: (Trigger) -> Unit) {
+    var pickTime by remember { mutableStateOf(false) }
+    Column(Modifier.padding(vertical = 8.dp)) {
+        Text(label, style = MaterialTheme.typography.titleMedium)
+        Spacer(Modifier.height(8.dp))
+        val kinds = TriggerKind.entries.filter { allowAsleep || it != TriggerKind.ASLEEP }
+        ChoiceGroup(kinds.map { it to it.label }, t.kind, { k ->
+            onChange(Trigger(k, when (k) { TriggerKind.TIME -> if (t.kind == TriggerKind.TIME) t.minutes else 22 * 60; else -> 0 }))
+        })
+        when (t.kind) {
+            TriggerKind.TIME -> OutlinedButton(onClick = { pickTime = true }, Modifier.padding(top = 8.dp)) {
+                Icon(Icons.Rounded.Schedule, null); Spacer(Modifier.width(8.dp)); Text(Scheduler.describe(t))
+            }
+            TriggerKind.SUNRISE, TriggerKind.SUNSET -> {
+                var off by remember(t) { mutableFloatStateOf(t.minutes.toFloat()) }
+                val m = off.roundToInt()
+                Text(when { m == 0 -> "At ${t.kind.label.lowercase()}"; m > 0 -> "$m min after"; else -> "${-m} min before" },
+                    style = MaterialTheme.typography.labelLarge, color = MaterialTheme.colorScheme.primary,
+                    modifier = Modifier.padding(top = 8.dp))
+                Slider(value = off, onValueChange = { off = (it / 15).roundToInt() * 15f }, valueRange = -120f..120f, steps = 15,
+                    onValueChangeFinished = { onChange(t.copy(minutes = off.roundToInt())) })
+            }
+            TriggerKind.ASLEEP -> Hint("Ends when Falling asleep sees your eyes stay closed (turn that on in Eyes). " +
+                "If you don't fall asleep, it ends after 16 hours.")
+        }
+    }
+    if (pickTime) {
+        val state = rememberTimePickerState(t.minutes / 60, t.minutes % 60)
+        AlertDialog(
+            onDismissRequest = { pickTime = false },
+            confirmButton = { TextButton({ onChange(t.copy(minutes = state.hour * 60 + state.minute)); pickTime = false }) { Text("OK") } },
+            dismissButton = { TextButton({ pickTime = false }) { Text("Cancel") } },
+            text = { TimePicker(state) },
+        )
+    }
+}
+
+/** On, off, or leave it as it is. */
+@Composable
+private fun TriRow(label: String, v: Boolean?, onChange: (Boolean?) -> Unit) {
+    Column(Modifier.padding(vertical = 6.dp)) {
+        Text(label, style = MaterialTheme.typography.bodyLarge)
+        Spacer(Modifier.height(4.dp))
+        ChoiceGroup(listOf(null to "As set", true to "On", false to "Off"), v, onChange)
+    }
+}
+
+@Composable
+private fun ScheduleSheet(initial: Schedule, s: Settings, onDismiss: () -> Unit) {
+    var sc by remember { mutableStateOf(initial) }
+    val isNew = s.schedules.none { it.id == initial.id }
+    val usesSun = listOf(sc.start, sc.end).any { it.kind == TriggerKind.SUNRISE || it.kind == TriggerKind.SUNSET }
+    ModalBottomSheet(onDismissRequest = onDismiss, sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)) {
+        Column(Modifier.verticalScroll(rememberScrollState()).padding(horizontal = 24.dp).padding(bottom = 32.dp)) {
+            Text(if (isNew) "New schedule" else "Edit schedule", style = MaterialTheme.typography.headlineSmall)
+            Spacer(Modifier.height(12.dp))
+            OutlinedTextField(sc.name, { sc = sc.copy(name = it) }, label = { Text("Name") }, singleLine = true, modifier = Modifier.fillMaxWidth())
+            TriggerEditor("Starts", sc.start, allowAsleep = false) { sc = sc.copy(start = it) }
+            TriggerEditor("Ends", sc.end, allowAsleep = true) { sc = sc.copy(end = it) }
+            if (usesSun) LocationRow(s)
+            Text("Days it starts", style = MaterialTheme.typography.titleMedium, modifier = Modifier.padding(top = 8.dp))
+            Row(Modifier.fillMaxWidth().padding(top = 8.dp), horizontalArrangement = Arrangement.SpaceBetween) {
+                DayLetters.forEach { (d, l) ->
+                    FilterChip(d in sc.days, { sc = sc.copy(days = if (d in sc.days) sc.days - d else sc.days + d) }, { Text(l) })
+                }
+            }
+            Text("While it's on", style = MaterialTheme.typography.titleMedium, modifier = Modifier.padding(top = 16.dp))
+            val c = sc.changes
+            TriRow("Keep the screen on", c.keepOn) { sc = sc.copy(changes = c.copy(keepOn = it)) }
+            TriRow("Eye presence", c.faceMode) { sc = sc.copy(changes = c.copy(faceMode = it)) }
+            TriRow("Pause when I fall asleep", c.asleepMode) { sc = sc.copy(changes = c.copy(asleepMode = it)) }
+            TriRow("Keep on while in my hand", c.heldMode) { sc = sc.copy(changes = c.copy(heldMode = it)) }
+            TriRow("Keep on at certain angles", c.tiltMode) { sc = sc.copy(changes = c.copy(tiltMode = it)) }
+            Column(Modifier.padding(vertical = 6.dp)) {
+                Text("Rotation", style = MaterialTheme.typography.bodyLarge)
+                Spacer(Modifier.height(4.dp))
+                ChoiceGroup(listOf(null to "As set", RotationMode.AUTO to "Auto", RotationMode.PORTRAIT to "Portrait",
+                    RotationMode.FACE to "Face"), c.rotation, { sc = sc.copy(changes = c.copy(rotation = it)) })
+            }
+            Row(Modifier.fillMaxWidth().padding(top = 20.dp), horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                if (!isNew) OutlinedButton(onClick = {
+                    SettingsStore.update { st -> st.copy(schedules = st.schedules.filter { it.id != sc.id }) }
+                    onDismiss()
+                }) { Text("Delete") }
+                Spacer(Modifier.weight(1f))
+                Button(onClick = {
+                    val saved = sc.copy(name = sc.name.ifBlank { "Schedule" })
+                    SettingsStore.update { st ->
+                        st.copy(schedules = if (isNew) st.schedules + saved else st.schedules.map { if (it.id == saved.id) saved else it })
+                    }
+                    onDismiss()
+                }) { Text("Save") }
+            }
+        }
+    }
+}
+
+/** Sunrise and sunset need roughly where you are; one coarse fix is kept. */
+@Composable
+private fun LocationRow(s: Settings) {
+    val context = LocalContext.current
+    var failed by remember { mutableStateOf(false) }
+    fun fetch() = lastLocation(context) { loc ->
+        if (loc == null) failed = true
+        else SettingsStore.update { it.copy(lat = loc.latitude, lon = loc.longitude) }
+    }
+    val launcher = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { ok -> if (ok) fetch() else failed = true }
+    val (rise, set) = Sun.times(Calendar.getInstance(), s.lat, s.lon)
+    fun hm(m: Int) = "%d:%02d".format(m / 60, m % 60)
+    Surface(color = MaterialTheme.colorScheme.secondaryContainer, shape = RoundedCornerShape(20.dp), modifier = Modifier.fillMaxWidth().padding(top = 8.dp)) {
+        Row(Modifier.padding(16.dp), verticalAlignment = Alignment.CenterVertically) {
+            Column(Modifier.weight(1f)) {
+                Text(if (s.lat == null) "Location not set: using 6:00 and 18:00" else "Today: sunrise ${hm(rise)}, sunset ${hm(set)}",
+                    style = MaterialTheme.typography.bodyMedium)
+                if (failed) Text("Couldn't get a location. Try again with location on.", style = MaterialTheme.typography.bodySmall)
+            }
+            TextButton(onClick = {
+                if (ContextCompat.checkSelfPermission(context, Manifest.permission.ACCESS_COARSE_LOCATION) == PackageManager.PERMISSION_GRANTED) fetch()
+                else launcher.launch(Manifest.permission.ACCESS_COARSE_LOCATION)
+            }) { Text(if (s.lat == null) "Use my location" else "Update") }
+        }
+    }
+}
+
+@SuppressLint("MissingPermission")
+private fun lastLocation(context: Context, done: (Location?) -> Unit) {
+    val lm = context.getSystemService(LocationManager::class.java)
+    val last = runCatching {
+        lm.getProviders(true).mapNotNull { lm.getLastKnownLocation(it) }.maxByOrNull { it.time }
+    }.getOrNull()
+    if (last != null) return done(last)
+    if (Build.VERSION.SDK_INT >= 30) {
+        val provider = listOf(LocationManager.NETWORK_PROVIDER, LocationManager.FUSED_PROVIDER, LocationManager.GPS_PROVIDER)
+            .firstOrNull { runCatching { lm.isProviderEnabled(it) }.getOrDefault(false) } ?: return done(null)
+        runCatching { lm.getCurrentLocation(provider, null, context.mainExecutor) { done(it) } }.onFailure { done(null) }
+    } else done(null)
+}
+
+// ===================== Hand presence: setup wizard =====================
+
+private data class WizStep(val title: String, val text: String, val icon: ImageVector)
+
+private val WizSteps = listOf(
+    WizStep("Hold it normally", "Hold the phone in your hand the way you usually do, sitting or standing.", Icons.Rounded.PanTool),
+    WizStep("Put it down", "Lay the phone on a table or your bed and let go.", Icons.Rounded.TableRestaurant),
+    WizStep("Lie back", "Lie on your back and hold the phone above your face, like in bed.", Icons.Rounded.Hotel),
+)
+private const val WIZ_SAMPLE_MS = 6_000L
+
+/**
+ * Learns how much this phone wobbles in your hand versus lying still, and the angle you hold it at lying down,
+ * then sets Hand presence to match: the "held above me lying down" problem, tuned to you.
+ */
+@Composable
+fun CalibrationWizard(s: Settings, onDismiss: () -> Unit) {
+    val context = LocalContext.current
+    val tilt = remember { TiltWatcher(context) }
+    DisposableEffect(Unit) { tilt.start(); onDispose { tilt.stop() } }
+    var step by remember { mutableIntStateOf(0) }
+    var running by remember { mutableStateOf(false) }
+    var progress by remember { mutableFloatStateOf(0f) }
+    val motion = remember { List(3) { mutableListOf<Float>() } }
+    val tilts = remember { List(3) { mutableListOf<Int>() } }
+
+    LaunchedEffect(running, step) {
+        if (!running || step >= WizSteps.size) return@LaunchedEffect
+        delay(1_500) // time to settle into position
+        motion[step].clear(); tilts[step].clear()
+        val start = System.currentTimeMillis()
+        while (System.currentTimeMillis() - start < WIZ_SAMPLE_MS) {
+            motion[step] += tilt.motion
+            tilt.tilt?.let { tilts[step] += it }
+            progress = (System.currentTimeMillis() - start) / WIZ_SAMPLE_MS.toFloat()
+            delay(100)
+        }
+        running = false
+        progress = 0f
+        step++
+    }
+
+    fun pct(l: List<Float>, p: Float) = l.sorted().let { if (it.isEmpty()) 0f else it[((it.size - 1) * p).toInt()] }
+    val done = step >= WizSteps.size
+    // Hand: the quieter moments of holding it. Still: the noisiest moments lying down.
+    val held = if (done) minOf(pct(motion[0], 0.2f), pct(motion[2], 0.2f)) else 0f
+    val still = if (done) pct(motion[1], 0.95f) else 0f
+    val threshold = when {
+        !done -> 0f
+        held > still * 1.5f -> sqrt(held * still.coerceAtLeast(0.0005f))
+        else -> still * 1.5f
+    }.coerceIn(0.002f, 0.1f)
+    val lyingTilt = if (done) tilts[2].sorted().let { if (it.isEmpty()) null else it[(it.size * 0.9).toInt().coerceAtMost(it.size - 1)] } else null
+
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        icon = { Icon(if (done) Icons.Rounded.CheckCircle else WizSteps[step].icon, null) },
+        title = { Text(if (done) "All set" else "Step ${step + 1} of 3: ${WizSteps[step].title}") },
+        text = {
+            Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                if (!done) {
+                    Text(WizSteps[step].text)
+                    if (running) {
+                        LinearWavyProgressIndicator(progress = { progress }, modifier = Modifier.fillMaxWidth())
+                        Text("Keep still like that…", style = MaterialTheme.typography.bodySmall)
+                    } else {
+                        Text("Tap Start, then get into position. It measures for 6 seconds.", style = MaterialTheme.typography.bodySmall)
+                    }
+                } else {
+                    Text("In your hand: wobble %.4f\nLying still: wobble %.4f\nLying back: %s".format(held, still,
+                        lyingTilt?.let { "$it°" } ?: "unknown"))
+                    Text(if (held > still * 1.5f) "Your hand is easy to tell apart from a table. Counting a phone as held above %.4f.".format(threshold)
+                        else "Your hand was very steady, so this is a close call. Counting as held above %.4f; if it still turns off in your hand, try again holding it a bit more loosely.".format(threshold))
+                    if (lyingTilt != null && lyingTilt > s.tiltMax) Text("The angle range will be widened to ${minOf(180, lyingTilt + 5)}° to cover lying back.")
+                }
+            }
+        },
+        confirmButton = {
+            when {
+                done -> Button({
+                    SettingsStore.update {
+                        it.copy(customMotionThreshold = threshold, ignoreResting = true,
+                            tiltMax = if (lyingTilt != null) maxOf(it.tiltMax, minOf(180, lyingTilt + 5)) else it.tiltMax)
+                    }
+                    onDismiss()
+                }) { Text("Use these") }
+                !running -> Button({ running = true }) { Text("Start") }
+                else -> {}
+            }
+        },
+        dismissButton = { TextButton(onDismiss) { Text("Cancel") } },
+    )
+}

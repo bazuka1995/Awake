@@ -76,6 +76,8 @@ data class Settings(
     val notifDetails: Boolean = true,
     val notifButtons: Boolean = true,
     val notifOnLockScreen: Boolean = true,
+    /** Ask Android 16+ to show the status as a Live Update chip in the status bar (and in islands that show them). */
+    val notifLiveUpdate: Boolean = false,
 
     /** Dim the screen for a few seconds before letting it sleep; a touch or a look cancels. */
     val warnBeforeSleep: Boolean = true,
@@ -173,6 +175,7 @@ object SettingsStore {
             notifDetails = sp.getBoolean("notifDetails", d.notifDetails),
             notifButtons = sp.getBoolean("notifButtons", d.notifButtons),
             notifOnLockScreen = sp.getBoolean("notifOnLockScreen", d.notifOnLockScreen),
+            notifLiveUpdate = sp.getBoolean("notifLiveUpdate", d.notifLiveUpdate),
             warnBeforeSleep = sp.getBoolean("warnBeforeSleep", d.warnBeforeSleep),
             warnSec = sp.getInt("warnSec", d.warnSec),
             customMotionThreshold = sp.getFloat("customMotionThreshold", d.customMotionThreshold),
@@ -221,6 +224,7 @@ object SettingsStore {
             .putBoolean("notifDetails", s.notifDetails)
             .putBoolean("notifButtons", s.notifButtons)
             .putBoolean("notifOnLockScreen", s.notifOnLockScreen)
+            .putBoolean("notifLiveUpdate", s.notifLiveUpdate)
             .putBoolean("warnBeforeSleep", s.warnBeforeSleep)
             .putInt("warnSec", s.warnSec)
             .putFloat("customMotionThreshold", s.customMotionThreshold)
