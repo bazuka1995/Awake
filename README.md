@@ -1,13 +1,13 @@
 # Awake
 An Android app to stop your phone from going to sleep. It combines the ideas behind Wakey and KinScreen, and adds rotation control that follows your face.
 
-## Tabs (the floating pill at the bottom)
+## Tabs (the floating pill at the bottom, or swipe left and right)
 
 Each tab starts with a status card and a "Right now" card that shows what that section is seeing and deciding. Tap the status card to see the history.
 
 - **Eyes (Eye presence)**
-  - A big keep-on button with an optional timer (15 min to 2 h), and "keep on while charging".
-  - *Keep on while I'm looking*: the front camera checks for your face every few seconds, optionally only when your eyes are open. Touching the screen also counts as being there, so the camera isn't used while you're scrolling. When it's too dark for the camera, it can fall back to Hand presence.
+  - **Caffeinate**: a big keep-on button with an optional timer (15 min to 2 h), and "keep on while charging". While it's on it is the only thing shown as keeping the screen on, and the angle, hand and face checks rest to save battery. By default it ends (with its timer) when you turn the screen off, and when Falling asleep sees you nod off; both can be changed in Settings.
+  - *Keep on while I'm looking*: the front camera checks for your face every few seconds (2 s to 5 min), optionally only when your eyes are open. Touching the screen also counts as being there, so the camera isn't used while you're scrolling. When it's too dark for the camera, it can fall back to Hand presence.
   - *Dim first*: before the screen goes off, it fades darker for a few seconds. Touch the screen or look at it to keep it on; if it sees you, it stays on while you keep looking.
   - *Pause when I fall asleep*: while a video or music plays and you're holding the phone, if your eyes stay closed for the time you set (seen closed twice in a row, so a blink doesn't count), it pauses playback and lets the screen sleep. Never with the phone resting on a table or bedside, or with the screen off.
 - **Hand (Hand presence)**
@@ -19,13 +19,16 @@ Each tab starts with a status card and a "Right now" card that shows what that s
   - *System*: Android's own rotation setting is in charge.
   - *Auto*: the screen turns with the phone.
   - *Portrait*: always portrait, in every app, even lying on your side.
-  - *Follow face*: the screen turns to match which way your head points instead of which way is down.
+  - *Follow face*: the screen turns to match which way your head points instead of which way is down. It only turns after you turn the phone and the camera agrees a set number of times in a row (1–4), so one odd reading can't flip it. When the camera can't tell, it keeps the current direction. Apps that choose their own direction (such as YouTube fullscreen, with its swipe gestures and Back) still get it.
+  - *When you rotate yourself*: tap auto-rotate or the rotate button and Awake leaves rotation to you for a while (1–30 min).
   - The inner (unfolded) screen can have its own rotation, and can keep the screen on while unfolded.
-- **Apps**: per-app rules (rotation and keep-on), and presets such as "Video apps" and "Photo apps" that set many apps at once.
+- **Apps**: per-app rules (rotation and keep-on), and presets such as "Video apps" and "Photo apps" that set many apps at once. An app rule that keeps the screen on is shown as the only reason, like Caffeinate.
+- **Schedules**: change settings from a time, sunrise or sunset, until a time, sunrise, sunset or until you fall asleep. Each schedule is shown as a flow: what starts it, what it changes, and what ends it.
 - **Settings**
-  - Permissions and the status notification. Its status bar icon can show always, while the screen is kept on, or never. While Caffeinate is on it can show as an Android 16 Live Update: a status bar chip that counts down the timer.
-  - *Schedules*: change settings from a time, sunrise or sunset, until a time, sunrise, sunset or until you fall asleep.
-  - *Battery guard*: pauses camera checks when the battery is low or the phone is hot.
+  - Permissions and the status notification. Its status bar icon can show always, while the screen is kept on, or never; while Caffeinate is on it is a coffee cup. While Caffeinate is on the notification says "Caffeinate" (or "Caffeinate timer, until 4:52 pm") with one Turn off button, and it can show as an Android 16 Live Update: a status bar chip that counts down the timer. Tapping a notification button closes the shade.
+  - *Caffeinate*: end it when the screen turns off, and whether falling asleep ends it.
+  - *Battery guard*: pauses camera checks when the battery is low.
+  - *Heat protection* (always on): when the phone gets warm Awake checks the camera half as often, when hot it stops using the camera, and when very hot it lets the screen sleep (except Caffeinate). The history says what was probably warming it (charging, many camera checks, the screen kept on a long time).
   - *MacroDroid / Tasker* commands, the history, and "turn everything off".
 
 All the rules work together: the screen stays on if any one of them says so.

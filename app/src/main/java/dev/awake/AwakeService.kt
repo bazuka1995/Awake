@@ -645,8 +645,9 @@ class AwakeService : LifecycleService() {
             face.look()
         }
 
-        // Follow face: the last direction seen, or gravity when the face hasn't been seen for a long time.
-        val head = headAngle?.takeIf { now - headSeenAt < HEAD_MEMORY_MS } ?: edge?.times(90)
+        // Follow face: the last direction seen. When the camera can't tell (no face, too dark), keep it: only fall back to
+        // gravity before the first sighting, or once that sighting is old and the phone has been turned since.
+        val head = headAngle?.takeIf { now - headSeenAt < HEAD_MEMORY_MS || tilt.lastTurnAt < headSeenAt } ?: edge?.times(90)
         val orientation = when (rotationMode) {
             RotationMode.SYSTEM -> ActivityInfo.SCREEN_ORIENTATION_UNSPECIFIED
             RotationMode.AUTO -> ActivityInfo.SCREEN_ORIENTATION_FULL_SENSOR
