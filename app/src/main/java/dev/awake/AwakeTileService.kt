@@ -11,14 +11,19 @@ class AwakeTileService : TileService() {
         show(SettingsStore.value.keepOn, SettingsStore.value.timerMinutes)
     }
 
+    private var pendingOn: Boolean? = null
+
     override fun onClick() {
         SettingsStore.init(this)
-        val on = !SettingsStore.value.keepOn
+        // A second quick tap goes from what the first one showed, not from settings not saved yet.
+        val on = !(pendingOn ?: SettingsStore.value.keepOn)
+        pendingOn = on
         // Flip the tile first, so it answers the tap at once; the rest (saving, starting the service, the
         // notification) happens just after, without holding the tile up.
         show(on, SettingsStore.value.timerMinutes)
         Handler(Looper.getMainLooper()).post {
             SettingsStore.setKeepOn(on)
+            if (pendingOn == on) pendingOn = null
             AwakeService.sync(this, refreshTiles = false)
         }
     }

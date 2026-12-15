@@ -17,6 +17,7 @@ class ForegroundApp(private val context: Context) {
     private val labels = HashMap<String, String>()
 
     var current: String? = null; private set
+    private var currentAt = 0L
 
     private val allowed = Cached(5_000) {
         val ops = context.getSystemService(AppOpsManager::class.java)
@@ -30,12 +31,15 @@ class ForegroundApp(private val context: Context) {
     fun poll(): String? {
         if (!permitted) { current = null; return null }
         val now = System.currentTimeMillis()
-        val events = usm.queryEvents(since, now)
+        // Events are stored a moment after their timestamp: look back a few seconds so one that landed late is
+        // still seen, and keep the newest by time.
+        val events = usm.queryEvents(since - 5_000, now)
         val e = UsageEvents.Event()
         while (events.hasNextEvent()) {
             events.getNextEvent(e)
             // The invisible notification-button activity isn't "the app in front".
-            if (e.eventType == UsageEvents.Event.ACTIVITY_RESUMED && e.className != NotifActionActivity::class.java.name) current = e.packageName
+            if (e.eventType == UsageEvents.Event.ACTIVITY_RESUMED && e.className != NotifActionActivity::class.java.name &&
+                e.timeStamp >= currentAt) { current = e.packageName; currentAt = e.timeStamp }
         }
         since = now
         return current

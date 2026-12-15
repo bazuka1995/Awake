@@ -182,6 +182,7 @@ class AwakeService : LifecycleService() {
     private var activeScheduleIds: Set<String> = emptySet()
     private var schedulesSeen = false
     private var lastEvalPkg: String? = null
+    private var faceModeWasOn = false
     private var lastChosenRotation: List<Any?>? = null
     private var lastOrientation: Int? = null
     private var lastRulePkg: String? = null
@@ -497,8 +498,9 @@ class AwakeService : LifecycleService() {
         }
         // Falling asleep: time how long the eyes stay shut. Not seeing the face (phone fell over) keeps the count going.
         if (r.found) {
-            if (r.eyesOpen) { eyesClosedSince = 0; closedStreak = 0; asleepHold = false }
-            else if (eyesClosedSince == 0L) {
+            // Only a look that really saw the eyes says you're awake (a plain look calls every face "open").
+            if (r.eyesOpen && r.eyesChecked) { eyesClosedSince = 0; closedStreak = 0; asleepHold = false }
+            else if (r.eyesChecked && eyesClosedSince == 0L) {
                 // Only while holding the phone: eyes closed with it on the bedside (listening to music) doesn't count.
                 if (inHand) {
                     if (closedStreak == 0) firstClosedAt = now
@@ -547,7 +549,7 @@ class AwakeService : LifecycleService() {
             base.schedules.filter { Scheduler.isActive(it, wallNow, base.lat, base.lon, lastAsleepAt) } else emptyList()
         val ids = activeSchedules.map { it.id }.toSet()
         if (ids != activeScheduleIds) {
-            activeSchedules.filter { it.id !in activeScheduleIds }.forEach { EventLog.add(LogKind.SCHEDULE, "Schedule \"${it.name}\" started") }
+            activeSchedules.filter { it.id !in activeScheduleIds }.forEach { EventLog.add(LogKind.SCHEDULE, "Schedule \"${it.name}\" " + if (schedulesSeen) "started" else "is on") }
             base.schedules.filter { it.id in activeScheduleIds && it.id !in ids }.forEach { EventLog.add(LogKind.SCHEDULE, "Schedule \"${it.name}\" ended") }
             // A schedule that sets Caffeinate off turns it off once as it starts (you can turn it back on).
             // Not on the service's first run: a restart isn't a schedule starting.
@@ -594,6 +596,11 @@ class AwakeService : LifecycleService() {
         lastEvalPkg = pkg
         val rule = pkg?.let { s.ruleFor(it) }
         val rotationMode = rule?.rotation ?: (if (isUnfolded) s.unfoldedRotation else null) ?: s.rotation
+        // Follow face coming back into effect (e.g. reopening a Face app): the direction it remembers may be long
+        // stale and you may not turn the phone again, so start fresh from gravity and look soon.
+        val faceNow = rotationMode == RotationMode.FACE
+        if (faceNow && !faceModeWasOn) { headAngle = null; pendingHead = null; pendingCount = 0; lastLookAt = 0 }
+        faceModeWasOn = faceNow
         val appLabel = pkg?.let { apps.label(it) }
         val rulePkg = pkg?.takeIf { rule != null }
         if (rulePkg != lastRulePkg) {
@@ -816,7 +823,8 @@ class AwakeService : LifecycleService() {
         }
         // You turned rotation yourself a moment ago: hands off until the pause is over.
         // Choosing a rotation in Awake (tab, tile, widget, notification, automation) ends the pause at once.
-        val chosen = listOf(base.rotation, base.unfoldedRotation, base.appRules, base.presets)
+        val chosen = listOf(base.rotation, base.unfoldedRotation, base.appRules.mapValues { it.value.rotation },
+            base.presets.map { it.id to it.rule.rotation })
         if (chosen != lastChosenRotation) {
             if (lastChosenRotation != null && now < rotationHandsOffUntil) rotationHandsOffUntil = now
             lastChosenRotation = chosen

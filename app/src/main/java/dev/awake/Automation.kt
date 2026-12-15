@@ -82,7 +82,7 @@ class CommandReceiver : BroadcastReceiver() {
             }
             x.getString("rotation")?.let { r ->
                 RotationMode.entries.firstOrNull { it.name.equals(r.trim(), true) || it.label.equals(r.trim(), true) }
-                    ?.let { n = n.copy(rotation = it) }
+                    ?.let { n = if (AwakeService.isUnfolded(context) && n.unfoldedRotation != null) n.copy(unfoldedRotation = it) else n.copy(rotation = it) }
             }
             flag("eyes", n.faceMode)?.let { n = n.copy(faceMode = it) }
             flag("hand", n.heldMode)?.let { n = n.copy(heldMode = it) }

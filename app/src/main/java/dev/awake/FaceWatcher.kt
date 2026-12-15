@@ -37,6 +37,8 @@ data class FaceResult(
     val brightness: Int = 0,
     /** The head is clearly at [headAngle]: tilted well under halfway towards the next direction. */
     val headSure: Boolean = true,
+    /** The eyes were actually classified (not a plain look, and not too small to tell). */
+    val eyesChecked: Boolean = false,
 )
 
 /**
@@ -76,6 +78,8 @@ class FaceWatcher(private val context: Context, private val onResult: (FaceResul
     @Volatile private var frames = 0
     @Volatile private var brightest = 0
     @Volatile private var lastExtra = 0
+    /** Counts looks (main thread), so a finished look's cleanup never touches the next one. */
+    @Volatile private var generation = 0
     var onError: ((String) -> Unit)? = null
 
     val isLooking get() = looking.get()
@@ -118,6 +122,7 @@ class FaceWatcher(private val context: Context, private val onResult: (FaceResul
     /** Opens the camera for one look. Must be called on the main thread. */
     fun look(eyes: Boolean = true, hint: Int? = null) {
         if (!looking.compareAndSet(false, true)) return
+        generation++
         needEyes = eyes
         this.hint = hint
         sweptAll = false
@@ -136,11 +141,15 @@ class FaceWatcher(private val context: Context, private val onResult: (FaceResul
     }
 
     private fun finish(r: FaceResult) {
+        val g = generation // read before letting go: a new look can only start after that
         if (!looking.compareAndSet(true, false)) return
         main.post {
-            main.removeCallbacks(timeout)
-            if (registry.currentState.isAtLeast(Lifecycle.State.STARTED)) {
-                registry.currentState = Lifecycle.State.CREATED // closes the camera
+            // A new look may have started in between: then the camera and its timeout are that look's now.
+            if (g == generation) {
+                main.removeCallbacks(timeout)
+                if (registry.currentState.isAtLeast(Lifecycle.State.STARTED)) {
+                    registry.currentState = Lifecycle.State.CREATED // closes the camera
+                }
             }
             onResult(r)
         }
@@ -199,7 +208,7 @@ class FaceWatcher(private val context: Context, private val onResult: (FaceResul
                 // The detector also finds faces tilted up to ~45°, so a head halfway between two directions can match
                 // either. Its own tilt estimate says how far off it is; past [SURE_ROLL] the direction is a guess.
                 val sure = abs(face.headEulerAngleZ) < SURE_ROLL
-                finish(FaceResult(true, eyesOpen, extra, brightness = brightest, headSure = sure))
+                finish(FaceResult(true, eyesOpen, extra, brightness = brightest, headSure = sure, eyesChecked = eyes.isNotEmpty()))
                 return
             }
             if (frames >= SKIP_FRAMES + MAX_FRAMES) {
