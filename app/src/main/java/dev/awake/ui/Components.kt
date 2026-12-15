@@ -24,6 +24,11 @@ import androidx.compose.ui.unit.dp
 private val Outer = 24.dp
 private val Inner = 6.dp
 
+/** Space between cards and groups down the page. */
+val GroupGap = 12.dp
+/** Corner radius of the big cards at the top of each page (status, Right now). */
+val HeroCorner = 28.dp
+
 fun groupShape(index: Int, count: Int) = RoundedCornerShape(
     topStart = if (index == 0) Outer else Inner,
     topEnd = if (index == 0) Outer else Inner,
@@ -34,13 +39,14 @@ fun groupShape(index: Int, count: Int) = RoundedCornerShape(
 /** A titled group; each child gets its own rounded card, spaced 2 dp apart. */
 @Composable
 fun SettingsGroup(title: String?, rows: List<@Composable () -> Unit>) {
-    Column(Modifier.padding(horizontal = 16.dp)) {
+    // Every group starts the same distance below whatever is above it; a title sits in that gap.
+    Column(Modifier.padding(horizontal = 16.dp).padding(top = GroupGap)) {
         if (title != null) {
             Text(
                 title,
                 style = MaterialTheme.typography.titleSmall,
                 color = MaterialTheme.colorScheme.primary,
-                modifier = Modifier.padding(start = 16.dp, top = 20.dp, bottom = 8.dp),
+                modifier = Modifier.padding(start = 16.dp, top = 8.dp, bottom = 8.dp),
             )
         }
         Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
@@ -166,8 +172,8 @@ fun NoteCard(text: String, modifier: Modifier = Modifier) {
         Surface(
             color = MaterialTheme.colorScheme.tertiaryContainer,
             contentColor = MaterialTheme.colorScheme.onTertiaryContainer,
-            shape = RoundedCornerShape(20.dp),
-            modifier = modifier.padding(horizontal = 16.dp, vertical = 6.dp).fillMaxWidth().clip(RoundedCornerShape(20.dp)),
+            shape = RoundedCornerShape(24.dp),
+            modifier = modifier.padding(horizontal = 16.dp).padding(top = GroupGap).fillMaxWidth().clip(RoundedCornerShape(24.dp)),
         ) {
             Text(text, style = MaterialTheme.typography.bodyMedium, modifier = Modifier.padding(16.dp))
         }

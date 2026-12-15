@@ -58,8 +58,8 @@ fun Page(title: String, status: Status, live: List<LiveLine> = emptyList(), cont
     Column(
         Modifier
             .fillMaxSize()
+            .statusBarsPadding() // outside the scroll, so content never slides under the clock
             .verticalScroll(rememberScrollState())
-            .statusBarsPadding()
             .padding(bottom = 120.dp), // room for the floating pill
     ) {
         Text(
@@ -78,8 +78,8 @@ fun LiveCard(lines: List<LiveLine>) {
     Surface(
         color = MaterialTheme.colorScheme.secondaryContainer,
         contentColor = MaterialTheme.colorScheme.onSecondaryContainer,
-        shape = RoundedCornerShape(28.dp),
-        modifier = Modifier.padding(horizontal = 16.dp).padding(top = 8.dp).fillMaxWidth(),
+        shape = RoundedCornerShape(HeroCorner),
+        modifier = Modifier.padding(horizontal = 16.dp).padding(top = GroupGap).fillMaxWidth(),
     ) {
         Column(Modifier.padding(horizontal = 20.dp, vertical = 16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
             Text("Right now", style = MaterialTheme.typography.labelLarge)
@@ -252,7 +252,7 @@ fun StatusCard(status: Status) {
     )
     Surface(
         color = container,
-        shape = RoundedCornerShape(32.dp),
+        shape = RoundedCornerShape(HeroCorner),
         modifier = Modifier.padding(horizontal = 16.dp).fillMaxWidth(),
     ) {
         Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.padding(20.dp)) {
@@ -300,7 +300,7 @@ fun EyesScreen(s: Settings, status: Status, perms: Perms) = Page("Eye presence",
         onClick = { SettingsStore.setKeepOn(!s.keepOn) },
         color = bg, contentColor = fg,
         shape = RoundedCornerShape(if (s.keepOn) 48.dp else 32.dp),
-        modifier = Modifier.padding(16.dp).fillMaxWidth().height(180.dp),
+        modifier = Modifier.padding(horizontal = 16.dp).padding(top = GroupGap).fillMaxWidth().height(180.dp),
     ) {
         Column(horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.Center) {
             Icon(if (s.keepOn) Icons.Rounded.Lightbulb else Icons.Outlined.Lightbulb, null, Modifier.size(64.dp))
