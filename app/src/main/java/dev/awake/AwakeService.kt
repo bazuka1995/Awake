@@ -637,7 +637,7 @@ class AwakeService : LifecycleService() {
             }
             val ended = prev - reasons.toSet()
             if (ended.isNotEmpty() && !asleepHold) {
-                val why = ended.joinToString { endedWhy(it, s, t, resting) }
+                val why = if (pocketed && overarching == null) "in a pocket or covered" else ended.joinToString { endedWhy(it, s, t, resting) }
                 EventLog.add(if (reasons.isEmpty()) LogKind.OFF else LogKind.INFO,
                     (if (reasons.isEmpty()) "Nothing keeping it on: " else "Stopped: ") + why)
                 if (reasons.isEmpty()) lastOffWhy = " ($why)"
