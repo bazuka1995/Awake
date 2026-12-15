@@ -57,8 +57,9 @@ class AwakeService : LifecycleService() {
         private const val HEAD_MEMORY_MS = 10 * 60_000L
         /** A new face direction only counts if the phone was turned within this long. */
         private const val TURN_WINDOW_MS = 20_000L
-        /** Battery guard: pause camera checks at or above this battery temperature. */
-        private const val HOT_C = 42f
+        /** Heat protection: battery temperatures (°C) for warm, hot and very hot. */
+        private val HEAT_C = floatArrayOf(40f, 43f, 46f)
+        private val HEAT_WORDS = listOf("normal", "warm", "hot", "very hot")
 
         /** Starts the service if something needs it; it stops itself when nothing does. */
         fun sync(context: Context) {
@@ -125,6 +126,12 @@ class AwakeService : LifecycleService() {
     private var batteryLevel: Int? = null
     private var batteryTemp: Float? = null
     private var guardReason: String? = null
+    // Heat protection: 0 normal, 1 warm (fewer checks), 2 hot (no camera), 3 very hot (screen left to sleep too).
+    private var heatLevel = 0
+    private var thermalStatus = 0
+    private val recentLooks = ArrayDeque<Long>()
+    private var awakeSince = 0L
+    private var chargingSince = 0L
     // Camera use today.
     private var lookStartedAt = 0L
     private var looksToday = 0
@@ -155,7 +162,9 @@ class AwakeService : LifecycleService() {
                     screenOn = true; lastLookAt = 0; lastTouchAt = SystemClock.elapsedRealtime()
                 }
                 Intent.ACTION_BATTERY_CHANGED -> {
-                    charging = i.getIntExtra(BatteryManager.EXTRA_PLUGGED, 0) != 0
+                    val plugged = i.getIntExtra(BatteryManager.EXTRA_PLUGGED, 0) != 0
+                    if (plugged && !charging) chargingSince = SystemClock.elapsedRealtime()
+                    charging = plugged
                     val level = i.getIntExtra(BatteryManager.EXTRA_LEVEL, -1)
                     val scale = i.getIntExtra(BatteryManager.EXTRA_SCALE, 100)
                     if (level >= 0 && scale > 0) batteryLevel = level * 100 / scale
@@ -189,6 +198,10 @@ class AwakeService : LifecycleService() {
         screen.onUserRotation = ::onUserRotation
         lastAsleepAt = getSharedPreferences("awake_state", MODE_PRIVATE).getLong("lastAsleepAt", 0)
         screenOn = getSystemService(PowerManager::class.java).isInteractive
+        if (Build.VERSION.SDK_INT >= 29) getSystemService(PowerManager::class.java).let { pm ->
+            thermalStatus = pm.currentThermalStatus
+            pm.addThermalStatusListener(mainExecutor, thermalListener)
+        }
         createChannel()
         goForeground()
 
@@ -230,6 +243,7 @@ class AwakeService : LifecycleService() {
     override fun onDestroy() {
         handler.removeCallbacksAndMessages(null)
         runCatching { unregisterReceiver(receiver) }
+        if (Build.VERSION.SDK_INT >= 29) runCatching { getSystemService(PowerManager::class.java).removeThermalStatusListener(thermalListener) }
         tilt.stop()
         face.shutdown()
         screen.release()
@@ -287,6 +301,51 @@ class AwakeService : LifecycleService() {
         screen.releaseToUser()
         EventLog.add(LogKind.ROTATE, "You changed rotation yourself: leaving it to you for $min min")
         evaluate()
+    }
+
+    @get:androidx.annotation.RequiresApi(29)
+    private val thermalListener by lazy { PowerManager.OnThermalStatusChangedListener { thermalStatus = it } }
+
+    /**
+     * Heat protection (always on): Android's own thermal status and the battery temperature pick a level. Going up is
+     * immediate; coming down waits until it's ~2° cooler, so it doesn't bounce. Each change is logged with what was
+     * probably warming the phone.
+     */
+    private fun updateHeat(now: Long, caffeinated: Boolean) {
+        while (recentLooks.isNotEmpty() && now - recentLooks.first() > 10 * 60_000L) recentLooks.removeFirst()
+        val temp = batteryTemp
+        fun levelFor(margin: Float): Int {
+            val byTemp = if (temp == null) 0 else HEAT_C.count { temp >= it - margin }
+            val byThermal = when {
+                thermalStatus >= PowerManager.THERMAL_STATUS_CRITICAL -> 3
+                thermalStatus >= PowerManager.THERMAL_STATUS_SEVERE -> 2
+                thermalStatus >= PowerManager.THERMAL_STATUS_MODERATE -> 1
+                else -> 0
+            }
+            return maxOf(byTemp, byThermal)
+        }
+        val up = levelFor(0f)
+        val level = if (up >= heatLevel) up else maxOf(up, levelFor(2f).coerceAtMost(heatLevel))
+        if (level == heatLevel) return
+        val tempText = temp?.let { " (${it.toInt()}°C)" } ?: ""
+        if (level < heatLevel && level == 0) {
+            EventLog.add(LogKind.INFO, "Phone cooled down$tempText: back to normal")
+        } else {
+            val action = when (level) {
+                1 -> "checking the camera half as often"
+                2 -> "camera checks paused"
+                else -> "camera paused and the screen left to sleep" + if (caffeinated) " (except Caffeinate)" else ""
+            }
+            val causes = buildList {
+                if (charging) add("charging" + if (chargingSince > 0) " for ${(now - chargingSince) / 60_000} min" else "")
+                if (recentLooks.size >= 20) add("${recentLooks.size} camera checks in the last 10 min")
+                if (awakeSince > 0 && now - awakeSince > 15 * 60_000L) add("screen kept on for ${(now - awakeSince) / 60_000} min")
+                if (caffeinated) add("Caffeinate is on")
+            }
+            EventLog.add(LogKind.WARN, "Phone is ${HEAT_WORDS[level]}$tempText: $action. " +
+                if (causes.isEmpty()) "Not from Awake: probably another app, the sun or a case" else "Likely: " + causes.joinToString())
+        }
+        heatLevel = level
     }
 
     private fun endWarning() {
@@ -412,7 +471,6 @@ class AwakeService : LifecycleService() {
         if (today != counterDay) { counterDay = today; looksToday = 0; cameraMsToday = 0 }
         val guard = when {
             !s.batteryGuard -> null
-            batteryTemp != null && batteryTemp!! >= HOT_C -> "Phone is hot (${batteryTemp!!.toInt()}°C)"
             !charging && batteryLevel != null && batteryLevel!! < s.minBattery -> "Battery at $batteryLevel%"
             else -> null
         }
@@ -420,7 +478,8 @@ class AwakeService : LifecycleService() {
             EventLog.add(LogKind.INFO, if (guard != null) "Battery guard: camera paused ($guard)" else "Battery guard: camera back on")
             guardReason = guard
         }
-        val cameraOk = cameraUsable && guard == null
+        updateHeat(now, base.keepOn)
+        val cameraOk = cameraUsable && guard == null && heatLevel < 2
 
         // The app in front, and its rule. The inner screen can have its own rotation.
         val isUnfolded = unfolded
@@ -459,7 +518,9 @@ class AwakeService : LifecycleService() {
         val faceDownOnSurface = t != null && t > 135 && tilt.proximityNear
         val resting = faceDownOnSurface || tilt.stillFor(s.restSec)
         val tiltOk = t != null && t in s.tiltMin..s.tiltMax && !(s.ignoreResting && resting)
-        val faceRecent = lastFaceAt > 0 && now - lastFaceAt < s.faceGraceSec * 1000L
+        // Checking less often than the grace period: a sighting has to last until the next check.
+        val graceMs = maxOf(s.faceGraceSec, s.faceIntervalSec + 5) * 1000L
+        val faceRecent = lastFaceAt > 0 && now - lastFaceAt < graceMs
         // Touching the screen means you're there: no need for the camera (or its status bar icon) until you stop.
         val touchRecent = screenOn && lastTouchAt > 0 && now - lastTouchAt < s.faceGraceSec * 1000L
 
@@ -504,7 +565,12 @@ class AwakeService : LifecycleService() {
                 SettingsStore.update { it.copy(keepOn = false, timerEndsAt = 0) }
             }
         }
-        val reasons = if (asleepHold && !(base.keepOn && !s.asleepEndsCaffeinate)) emptyList() else found
+        val reasons = when {
+            asleepHold && !(base.keepOn && !s.asleepEndsCaffeinate) -> emptyList()
+            // Very hot: only Caffeinate (your own choice) still holds the screen on.
+            heatLevel >= 3 && !base.keepOn -> emptyList()
+            else -> found
+        }
 
         // History: what started keeping it on, and what ended.
         if (reasons != lastReasons) {
@@ -550,6 +616,7 @@ class AwakeService : LifecycleService() {
         if (warnUntil > 0 && now > warnUntil + 2_000) endWarning()
         val warning = warnUntil > 0 && now < warnUntil
         val awake = reasonsAwake || warning
+        if (awake && awakeSince == 0L) awakeSince = now else if (!awake) awakeSince = 0
 
         // Turning the phone or rolling over: look again right away.
         val edge = tilt.downEdge
@@ -568,12 +635,13 @@ class AwakeService : LifecycleService() {
             lookForRotation && pendingHead != null -> 2
             lookForAwake || lookForAsleep -> s.faceIntervalSec
             // Picture steady: back off (5 s, 10 s, 20 s, 30 s) to save battery during long videos.
-            else -> minOf(MAX_ROTATION_LOOK_SEC, s.faceIntervalSec shl minOf(steadyLooks, 4))
-        }
+            else -> maxOf(s.faceIntervalSec, minOf(MAX_ROTATION_LOOK_SEC, s.faceIntervalSec shl minOf(steadyLooks, 4)))
+        }.let { if (heatLevel == 1) it * 2 else it } // warm: half as many checks
         val looking = lookForAwake || lookForRotation || lookForAsleep
         if (screenOn && cameraOk && !luxDark && looking && !face.isLooking && now - lastLookAt >= interval * 1000L) {
             lastLookAt = now
             lookStartedAt = now
+            recentLooks.addLast(now)
             face.look()
         }
 
@@ -668,6 +736,12 @@ class AwakeService : LifecycleService() {
             unfolded = isUnfolded,
             activeSchedules = activeSchedules.map { it.name },
             batteryGuardReason = guard,
+            heat = when (heatLevel) {
+                0 -> null
+                1 -> "Phone is warm: camera checks half as often"
+                2 -> "Phone is hot: camera paused"
+                else -> "Phone is very hot: camera paused, screen left to sleep"
+            },
             battery = batteryLevel,
             cameraLooksToday = looksToday,
             cameraSecondsToday = (cameraMsToday / 1000).toInt(),
@@ -685,7 +759,7 @@ class AwakeService : LifecycleService() {
 
     /** Plain words for why a keep-on reason ended, for the history log. */
     private fun endedWhy(reason: String, s: Settings, t: Int?, resting: Boolean): String = when (reason) {
-        "Looking" -> "no face seen for ${s.faceGraceSec}s"
+        "Looking" -> "no face seen for ${maxOf(s.faceGraceSec, s.faceIntervalSec + 5)}s"
         "Dark, in hand" -> if (resting) "dark and phone put down" else "light came back, no face seen"
         "Angle" -> when {
             t == null -> "angle unknown"
@@ -797,6 +871,7 @@ class AwakeService : LifecycleService() {
             if (st.activeSchedules.isNotEmpty()) add("Schedule: ${st.activeSchedules.joinToString()}")
             st.asleepText?.let { add("Falling asleep: " + it.replace(Regex("""Eyes closed \d+s"""), "Eyes closed")) }
             st.batteryGuardReason?.let { add("Battery guard: camera paused ($it)") }
+            st.heat?.let { add(it) }
             if (st.foregroundLabel != null) {
                 val pkg = st.foregroundApp!!
                 val rule = s.ruleFor(pkg)

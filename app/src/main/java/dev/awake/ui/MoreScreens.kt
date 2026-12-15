@@ -198,7 +198,7 @@ fun UnfoldedGroup(s: Settings, status: Status, perms: Perms) = SettingsGroup("In
 fun BatteryGroup(s: Settings, status: Status) = SettingsGroup("Battery guard", buildList {
     add {
         SwitchRow("Pause camera checks to save battery",
-            "Below a battery level (unless charging), or when the phone is hot. Hand presence still works.",
+            "Below a battery level (unless charging). Hand presence still works. Heat protection is always on: when the phone gets hot, Awake checks less, then stops, and the history says why.",
             s.batteryGuard, { v -> SettingsStore.update { it.copy(batteryGuard = v) } }, Icons.Rounded.BatterySaver)
     }
     if (s.batteryGuard) add {

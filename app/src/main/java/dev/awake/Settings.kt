@@ -112,6 +112,11 @@ data class Settings(
     val lat: Double? = null,
     val lon: Double? = null,
 ) {
+    companion object {
+        /** "Check every" choices, in seconds. */
+        val FACE_INTERVALS = listOf(2, 3, 5, 10, 15, 20, 30, 45, 60, 120, 180, 300)
+    }
+
     private val anyRules get() = appRules.isNotEmpty() || presets.any { it.apps.isNotEmpty() }
     val needsService get() = keepOn || whileCharging || tiltMode || heldMode || faceMode || asleepMode ||
         rotation != RotationMode.SYSTEM || (appRulesOn && anyRules) || statusNotification ||
@@ -378,6 +383,8 @@ data class Status(
     val activeSchedules: List<String> = emptyList(),
     /** Why camera checks are paused by the battery guard, or null. */
     val batteryGuardReason: String? = null,
+    /** Heat protection, when it is doing something. */
+    val heat: String? = null,
     val battery: Int? = null,
     val cameraLooksToday: Int = 0,
     val cameraSecondsToday: Int = 0,

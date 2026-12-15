@@ -257,6 +257,7 @@ private fun settingsLines(s: Settings, st: Status): List<LiveLine> {
         add(LiveLine(Icons.Rounded.PhotoCamera, "Camera checks today: ${st.cameraLooksToday}" +
             (st.battery?.let { " · battery $it%" } ?: "")))
         st.batteryGuardReason?.let { add(LiveLine(Icons.Rounded.BatterySaver, "Battery guard: camera paused ($it)")) }
+        st.heat?.let { add(LiveLine(Icons.Rounded.Thermostat, it)) }
         if (st.unfolded) add(LiveLine(Icons.Rounded.MenuBook, "Unfolded"))
     }
 }
@@ -361,11 +362,15 @@ fun EyesScreen(s: Settings, status: Status, perms: Perms) = Page("Eye presence",
             }
         }
         if (s.needsCamera) add {
-            var every by remember(s.faceIntervalSec) { mutableFloatStateOf(s.faceIntervalSec.toFloat()) }
-            ControlRow("Check every", "${every.roundToInt()} s", "Less often saves battery; more often reacts faster. " +
+            val choices = Settings.FACE_INTERVALS
+            var idx by remember(s.faceIntervalSec) {
+                mutableFloatStateOf(choices.indexOfFirst { it >= s.faceIntervalSec }.let { if (it < 0) choices.lastIndex else it }.toFloat())
+            }
+            val every = choices[idx.roundToInt()]
+            ControlRow("Check every", if (every < 60) "$every s" else "${every / 60} min", "Less often saves battery; more often reacts faster. " +
                 "Also used by Follow face rotation.", Icons.Rounded.Schedule) {
-                Slider(value = every, onValueChange = { every = it }, valueRange = 2f..30f, steps = 27,
-                    onValueChangeFinished = { SettingsStore.update { it.copy(faceIntervalSec = every.roundToInt()) } })
+                Slider(value = idx, onValueChange = { idx = it }, valueRange = 0f..choices.lastIndex.toFloat(), steps = choices.size - 2,
+                    onValueChangeFinished = { SettingsStore.update { it.copy(faceIntervalSec = choices[idx.roundToInt()]) } })
             }
         }
         if (s.faceMode) {
