@@ -74,6 +74,7 @@ class FaceWatcher(private val context: Context, private val onResult: (FaceResul
     private val plainDetector by plainLazy
     @Volatile private var needEyes = true
     @Volatile private var darkFrames = 0
+    @Volatile private var washedFrames = 0
     /** Which way the face most likely points (the way the phone is held), to search first. */
     @Volatile private var hint: Int? = null
     @Volatile private var sweptAll = false
@@ -139,6 +140,7 @@ class FaceWatcher(private val context: Context, private val onResult: (FaceResul
         closedResult = null
         frames = 0
         darkFrames = 0
+        washedFrames = 0
         brightest = 0
         bind {
             if (!looking.get()) return@bind // cancelled (screen off) while the camera was being set up
@@ -206,11 +208,17 @@ class FaceWatcher(private val context: Context, private val onResult: (FaceResul
                 if (++darkFrames >= 2) finish(FaceResult(false, false, lastExtra, tooDark = true, brightness = brightest))
                 return
             }
+            // Washed-out frames (lying flat under ceiling lights, the exposure still set for a darker room from the last
+            // look): a face can't be found in them yet. Wait for the exposure to settle instead of counting them.
+            if (luma > WASHED_LUMA && washedFrames < MAX_WASHED_FRAMES) {
+                washedFrames++
+                return
+            }
             val detector = if (needEyes) eyeDetector else plainDetector
             // All four directions (a face can be sideways, lying on your side) on the first analysed frame, and on every
             // frame while the phone's position gives no hint (flat, on a stand): the last direction it saw you in may be
             // from how you held it before. With a hint, the frames in between try only it and the last direction found.
-            val lastFrame = frames >= SKIP_FRAMES + MAX_FRAMES
+            val lastFrame = frames - washedFrames >= SKIP_FRAMES + MAX_FRAMES
             val full = listOf(lastExtra) + listOf(0, 90, 270, 180).filter { it != lastExtra }
             val order = if (!sweptAll || hint == null || lastFrame) full.also { sweptAll = true }
                 else listOfNotNull(lastExtra, hint).distinct()
@@ -239,7 +247,7 @@ class FaceWatcher(private val context: Context, private val onResult: (FaceResul
             }
             if (lastFrame) {
                 closedResult?.let { finish(it); return }
-                Log.d(TAG, "no face, brightest frame $brightest")
+                Log.d(TAG, "no face, brightest frame $brightest, $washedFrames washed out")
                 finish(FaceResult(false, false, lastExtra, tooDark = brightest < DARK_LUMA, brightness = brightest))
             }
         } catch (e: Exception) {
@@ -275,6 +283,10 @@ class FaceWatcher(private val context: Context, private val onResult: (FaceResul
         /** Below this the picture is too dark to judge, so "no face" means "can't tell". */
         private const val DARK_LUMA = 30
         private const val BLACK_LUMA = 10
+        /** Average brightness of a frame too bright to find a face in: the exposure hasn't caught up yet. */
+        private const val WASHED_LUMA = 215
+        /** At most this many washed-out frames are waited out (about half a second); then the look goes on. */
+        private const val MAX_WASHED_FRAMES = 15
         private const val LOOK_TIMEOUT_MS = 3_000L
         private const val SKIP_FRAMES = 2
         private const val MAX_FRAMES = 4
