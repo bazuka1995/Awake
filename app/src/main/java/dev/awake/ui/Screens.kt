@@ -33,10 +33,12 @@ data class Perms(
     val camera: Boolean,
     val notifications: Boolean,
     val batteryUnrestricted: Boolean,
+    val writeSettings: Boolean,
     val askOverlay: () -> Unit,
     val askCamera: (then: () -> Unit) -> Unit,
     val askNotifications: () -> Unit,
     val askBattery: () -> Unit,
+    val askWriteSettings: () -> Unit,
 )
 
 /** The scrolling page every tab uses: a big title, a status card, then the tab's groups. */
@@ -250,6 +252,23 @@ fun KinScreen(s: Settings, status: Status, perms: Perms) = Page("KinScreen", sta
                     Icons.Rounded.CenterFocusWeak,
                 ) {}
             }
+            add {
+                SwitchRow("In the dark, keep on while it's in my hand",
+                    "When it's too dark for the camera, fall back to hand wobble: stays on while you hold it, " +
+                        "sleeps once it's been still for a while",
+                    s.darkFallback, { v -> SettingsStore.update { it.copy(darkFallback = v) } }, Icons.Rounded.DarkMode)
+            }
+            add {
+                ActionRow(
+                    "Light",
+                    listOfNotNull(
+                        status.lux?.let { "%.0f lux".format(it) },
+                        status.cameraBrightness?.let { "camera brightness $it/255" },
+                        if (status.dark) "too dark to see you" else null,
+                    ).joinToString(" · ").ifEmpty { "Waiting for sensors…" },
+                    Icons.Rounded.WbIncandescent,
+                ) {}
+            }
         }
     })
     Text(
@@ -265,6 +284,10 @@ fun KinScreen(s: Settings, status: Status, perms: Perms) = Page("KinScreen", sta
 
 @Composable
 fun RotateScreen(s: Settings, status: Status, perms: Perms) = Page("Rotate", status) {
+    if (s.rotation != RotationMode.SYSTEM && !perms.writeSettings) {
+        NoteCard("For rotation control on the inner (unfolded) screen, allow \"Modify system settings\" in the Settings tab. " +
+            "Android ignores apps' rotation requests on large screens, but still obeys the rotation lock, which Awake then sets for you.")
+    }
     if (!perms.overlay && s.rotation != RotationMode.SYSTEM) {
         NoteCard("Rotation control needs \"Display over other apps\". Turn it on in the Settings tab.")
     }
@@ -277,6 +300,7 @@ fun RotateScreen(s: Settings, status: Status, perms: Perms) = Page("Rotate", sta
                     if (mode == RotationMode.FACE) perms.askCamera { SettingsStore.update { it.copy(rotation = mode) } }
                     else SettingsStore.update { it.copy(rotation = mode) }
                     if (mode != RotationMode.SYSTEM && !perms.overlay) perms.askOverlay()
+                    else if (mode != RotationMode.SYSTEM && !perms.writeSettings) perms.askWriteSettings()
                 },
             )
             Text(
@@ -327,6 +351,10 @@ fun AppSettingsScreen(s: Settings, status: Status, perms: Perms) = Page("Setting
         {
             ActionRow("Display over other apps", "Keeps the screen on reliably and controls rotation",
                 Icons.Rounded.Layers, { granted(perms.overlay, perms.askOverlay) }, perms.askOverlay)
+        },
+        {
+            ActionRow("Modify system settings", "Rotation control on the inner screen (sets the rotation lock, then puts it back)",
+                Icons.Rounded.ScreenLockRotation, { granted(perms.writeSettings, perms.askWriteSettings) }, perms.askWriteSettings)
         },
         {
             ActionRow("Camera", "To see whether you're looking, and which way",

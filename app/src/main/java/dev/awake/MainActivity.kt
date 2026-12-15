@@ -82,6 +82,7 @@ class MainActivity : ComponentActivity() {
                 camera = has(Manifest.permission.CAMERA),
                 notifications = Build.VERSION.SDK_INT < 33 || has(Manifest.permission.POST_NOTIFICATIONS),
                 batteryUnrestricted = getSystemService(PowerManager::class.java).isIgnoringBatteryOptimizations(packageName),
+                writeSettings = SysSettings.System.canWrite(this@MainActivity),
                 askOverlay = {
                     startActivity(Intent(SysSettings.ACTION_MANAGE_OVERLAY_PERMISSION, Uri.parse("package:$packageName")))
                 },
@@ -93,6 +94,9 @@ class MainActivity : ComponentActivity() {
                     if (Build.VERSION.SDK_INT >= 33) notifLauncher.launch(Manifest.permission.POST_NOTIFICATIONS)
                 },
                 askBattery = { requestBatteryExemption() },
+                askWriteSettings = {
+                    startActivity(Intent(SysSettings.ACTION_MANAGE_WRITE_SETTINGS, Uri.parse("package:$packageName")))
+                },
             )
         }
 

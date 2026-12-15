@@ -18,6 +18,8 @@ import android.os.Handler
 import android.os.Looper
 import android.os.PowerManager
 import android.os.SystemClock
+import android.util.Log
+import android.view.Surface
 import android.service.quicksettings.TileService
 import android.content.ComponentName
 import androidx.core.app.NotificationCompat
@@ -38,6 +40,9 @@ class AwakeService : LifecycleService() {
         private const val CHANNEL = "awake"
         private const val NOTIF_ID = 1
         private const val ACTION_OFF = "dev.awake.OFF"
+        private const val TAG = "Awake"
+        /** Below this the front camera can't make out a face, so don't bother opening it. */
+        private const val DARK_LUX = 3f
 
         /** Starts the service if a feature needs it; it stops itself when none does. */
         fun sync(context: Context) {
@@ -62,6 +67,9 @@ class AwakeService : LifecycleService() {
     private var charging = false
     private var lastFaceAt = 0L
     private var lastLookAt = 0L
+    private var lastTooDarkAt = 0L
+    private var lastBrightness: Int? = null
+    private var lastReasons: List<String>? = null
     private var eyesOpen: Boolean? = null
     private var headAngle: Int? = null
     private var fgTypes = -1
@@ -179,9 +187,12 @@ class AwakeService : LifecycleService() {
             eyesOpen = r.eyesOpen
             headAngle = r.headAngle
             if (r.eyesOpen || !settings.requireEyesOpen) lastFaceAt = now
+            lastTooDarkAt = 0
         } else {
             eyesOpen = null
+            if (r.tooDark) lastTooDarkAt = now
         }
+        lastBrightness = r.brightness
         evaluate()
     }
 
@@ -196,8 +207,9 @@ class AwakeService : LifecycleService() {
         }
 
         // Sensors only while the screen is on.
-        val watchMotion = s.tiltMode || s.heldMode
-        if (screenOn && watchMotion) tilt.start() else tilt.stop()
+        val watchMotion = s.tiltMode || s.heldMode || (s.faceMode && s.darkFallback)
+        // The light sensor rides along with the motion sensors; face mode wants it to skip pointless dark looks.
+        if (screenOn && (watchMotion || s.needsCamera)) tilt.start() else tilt.stop()
         tilt.threshold = when (s.motionSensitivity) { 0 -> 0.03f; 2 -> 0.008f; else -> 0.015f }
 
         val t = tilt.tilt
@@ -208,17 +220,33 @@ class AwakeService : LifecycleService() {
         val tiltOk = t != null && t in s.tiltMin..s.tiltMax && !(s.ignoreResting && resting)
         val faceRecent = lastFaceAt > 0 && now - lastFaceAt < s.faceGraceSec * 1000L
 
+        // Too dark for the camera: the light sensor says so before looking, or the last look came back black.
+        val lux = tilt.lux
+        val luxDark = lux != null && lux < DARK_LUX
+        val dark = luxDark || (lastTooDarkAt > 0 && now - lastTooDarkAt < maxOf(s.faceIntervalSec * 2_000L, 10_000L))
+
         val others = buildList {
             if (s.keepOn) add(if (s.timerEndsAt > 0) "Timer" else "Always on")
             if (s.whileCharging && charging) add("Charging")
             if (s.tiltMode && tiltOk) add("Angle")
             if (s.heldMode && t != null && !resting) add("In hand")
         }
-        val reasons = if (s.faceMode && faceRecent) others + "Looking" else others
+        val reasons = when {
+            !s.faceMode -> others
+            faceRecent -> others + "Looking"
+            // Can't see you: fall back to KinScreen-style "is it in a hand?"
+            dark && s.darkFallback && t != null && !resting -> others + "Dark, in hand"
+            else -> others
+        }
         val awake = reasons.isNotEmpty()
+        if (reasons != lastReasons) {
+            Log.d(TAG, "awake=$awake reasons=$reasons tilt=$t resting=$resting lux=$lux dark=$dark motion=${tilt.motion}")
+            lastReasons = reasons
+        }
 
         // Look for a face when it matters: to decide on staying awake, or to set the rotation.
-        val needLook = screenOn && cameraUsable &&
+        // Not when the light sensor already says it's too dark to see anything.
+        val needLook = screenOn && cameraUsable && !luxDark &&
             (s.rotation == RotationMode.FACE || (s.faceMode && others.isEmpty()))
         if (needLook && !face.isLooking && now - lastLookAt >= s.faceIntervalSec * 1000L) {
             lastLookAt = now
@@ -231,6 +259,16 @@ class AwakeService : LifecycleService() {
             RotationMode.FACE -> orientationForHead(headAngle, s.swapSides)
         }
         screen.apply(awake, orientation)
+        // Also set the system rotation lock: the only thing large screens (the inner display) obey.
+        screen.lockRotation(
+            when (orientation) {
+                ActivityInfo.SCREEN_ORIENTATION_PORTRAIT -> Surface.ROTATION_0
+                ActivityInfo.SCREEN_ORIENTATION_LANDSCAPE -> Surface.ROTATION_90
+                ActivityInfo.SCREEN_ORIENTATION_REVERSE_PORTRAIT -> Surface.ROTATION_180
+                ActivityInfo.SCREEN_ORIENTATION_REVERSE_LANDSCAPE -> Surface.ROTATION_270
+                else -> null
+            }
+        )
 
         val timerLeft = if (s.keepOn && s.timerEndsAt > 0)
             ((s.timerEndsAt - System.currentTimeMillis()) / 1000).toInt().coerceAtLeast(0) else null
@@ -246,6 +284,9 @@ class AwakeService : LifecycleService() {
             tiltDeg = t,
             holdState = if (watchMotion && t != null) (if (resting) "Resting on a surface" else "In your hand") else null,
             motion = tilt.motion,
+            lux = lux,
+            dark = s.faceMode && dark,
+            cameraBrightness = lastBrightness,
             faceSecondsAgo = if (lastFaceAt > 0) ((now - lastFaceAt) / 1000).toInt() else null,
             eyesOpen = eyesOpen,
             headAngle = headAngle,

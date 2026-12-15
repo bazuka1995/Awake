@@ -23,6 +23,7 @@ class TiltWatcher(context: Context) : SensorEventListener {
     private val accel = sm.getDefaultSensor(Sensor.TYPE_ACCELEROMETER)
     private val gyro = sm.getDefaultSensor(Sensor.TYPE_GYROSCOPE)
     private val proximity = sm.getDefaultSensor(Sensor.TYPE_PROXIMITY)
+    private val light = sm.getDefaultSensor(Sensor.TYPE_LIGHT)
     private var running = false
 
     private val smooth = FloatArray(3)
@@ -37,6 +38,8 @@ class TiltWatcher(context: Context) : SensorEventListener {
     /** Recent movement strength, for the live readout (rad/s with a gyroscope). */
     @Volatile var motion = 0f; private set
     @Volatile var proximityNear = false; private set
+    /** Ambient light in lux, or null without a reading (no sensor, or not started). */
+    @Volatile var lux: Float? = null; private set
     /** Movement above this counts as "in a hand". */
     var threshold = 0.015f
 
@@ -52,6 +55,7 @@ class TiltWatcher(context: Context) : SensorEventListener {
         if (gravity != null && gyro == null && accel != null) sm.registerListener(this, accel, SensorManager.SENSOR_DELAY_UI)
         gyro?.let { sm.registerListener(this, it, SensorManager.SENSOR_DELAY_UI) }
         proximity?.let { sm.registerListener(this, it, SensorManager.SENSOR_DELAY_NORMAL) }
+        light?.let { sm.registerListener(this, it, SensorManager.SENSOR_DELAY_NORMAL) }
     }
 
     fun stop() {
@@ -59,6 +63,7 @@ class TiltWatcher(context: Context) : SensorEventListener {
         running = false
         sm.unregisterListener(this)
         tilt = null
+        lux = null
         proximityNear = false
     }
 
@@ -85,6 +90,7 @@ class TiltWatcher(context: Context) : SensorEventListener {
                 val (x, y, z) = e.values
                 noteMotion(sqrt(x * x + y * y + z * z))
             }
+            Sensor.TYPE_LIGHT -> lux = e.values[0]
             Sensor.TYPE_PROXIMITY -> proximityNear = e.values[0] < (proximity?.maximumRange ?: 5f).coerceAtMost(5f)
         }
     }

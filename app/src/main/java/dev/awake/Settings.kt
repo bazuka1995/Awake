@@ -34,6 +34,8 @@ data class Settings(
     val requireEyesOpen: Boolean = true,
     val faceIntervalSec: Int = 5,
     val faceGraceSec: Int = 15,
+    /** When it's too dark for the camera, keep on while the phone moves like it's in a hand. */
+    val darkFallback: Boolean = true,
 
     val rotation: RotationMode = RotationMode.SYSTEM,
     /** Flips the two landscape directions, in case Follow face turns the picture the wrong way. */
@@ -69,6 +71,7 @@ object SettingsStore {
             requireEyesOpen = sp.getBoolean("requireEyesOpen", d.requireEyesOpen),
             faceIntervalSec = sp.getInt("faceIntervalSec", d.faceIntervalSec),
             faceGraceSec = sp.getInt("faceGraceSec", d.faceGraceSec),
+            darkFallback = sp.getBoolean("darkFallback", d.darkFallback),
             rotation = runCatching { RotationMode.valueOf(sp.getString("rotation", null)!!) }.getOrDefault(d.rotation),
             swapSides = sp.getBoolean("swapSides", d.swapSides),
         )
@@ -93,6 +96,7 @@ object SettingsStore {
             .putBoolean("requireEyesOpen", s.requireEyesOpen)
             .putInt("faceIntervalSec", s.faceIntervalSec)
             .putInt("faceGraceSec", s.faceGraceSec)
+            .putBoolean("darkFallback", s.darkFallback)
             .putString("rotation", s.rotation.name)
             .putBoolean("swapSides", s.swapSides)
             .apply()
@@ -117,6 +121,11 @@ data class Status(
     /** "In hand", "Resting" or null when motion isn't being watched. */
     val holdState: String? = null,
     val motion: Float = 0f,
+    val lux: Float? = null,
+    /** Too dark for the camera to see a face. */
+    val dark: Boolean = false,
+    /** Average brightness 0–255 of the last camera look. */
+    val cameraBrightness: Int? = null,
     val faceSecondsAgo: Int? = null,
     val eyesOpen: Boolean? = null,
     /** Which way the user's head points, in degrees clockwise from the top of the phone. */

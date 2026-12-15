@@ -53,6 +53,46 @@ class ScreenController(private val context: Context) {
     fun release() {
         removeOverlay()
         releaseWakeLock()
+        lockRotation(null)
+    }
+
+    // ----- System rotation lock -----
+    // Android ignores apps' orientation requests on large screens such as a foldable's inner display,
+    // but the user's own rotation lock still applies. With "Modify system settings" Awake sets that
+    // lock directly, which works on every screen, and puts the user's setting back afterwards.
+
+    private val saved = context.getSharedPreferences("awake_rotation", Context.MODE_PRIVATE)
+
+    val canWriteSettings get() = SysSettings.System.canWrite(context)
+
+    /** [rotation] is a Surface.ROTATION_* value, or null to give rotation back to the user. */
+    fun lockRotation(rotation: Int?) {
+        if (!canWriteSettings) return
+        val cr = context.contentResolver
+        try {
+            if (rotation == null) {
+                if (saved.contains("accel")) {
+                    SysSettings.System.putInt(cr, SysSettings.System.ACCELEROMETER_ROTATION, saved.getInt("accel", 1))
+                    SysSettings.System.putInt(cr, SysSettings.System.USER_ROTATION, saved.getInt("user", 0))
+                    saved.edit().clear().apply()
+                }
+                return
+            }
+            if (!saved.contains("accel")) {
+                saved.edit()
+                    .putInt("accel", SysSettings.System.getInt(cr, SysSettings.System.ACCELEROMETER_ROTATION, 1))
+                    .putInt("user", SysSettings.System.getInt(cr, SysSettings.System.USER_ROTATION, 0))
+                    .apply()
+            }
+            if (SysSettings.System.getInt(cr, SysSettings.System.ACCELEROMETER_ROTATION, 1) != 0) {
+                SysSettings.System.putInt(cr, SysSettings.System.ACCELEROMETER_ROTATION, 0)
+            }
+            if (SysSettings.System.getInt(cr, SysSettings.System.USER_ROTATION, -1) != rotation) {
+                SysSettings.System.putInt(cr, SysSettings.System.USER_ROTATION, rotation)
+            }
+        } catch (e: Exception) {
+            android.util.Log.w("Awake", "rotation lock failed", e)
+        }
     }
 
     private val baseFlags = WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE or

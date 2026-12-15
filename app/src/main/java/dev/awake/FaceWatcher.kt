@@ -30,6 +30,10 @@ data class FaceResult(
     val eyesOpen: Boolean,
     /** Which way the head points, degrees clockwise from the top of the phone: 0, 90, 180 or 270. */
     val headAngle: Int,
+    /** No face, and the picture was too dark to say there isn't one. */
+    val tooDark: Boolean = false,
+    /** Brightest frame's average brightness, 0–255. */
+    val brightness: Int = 0,
 )
 
 /**
@@ -57,6 +61,7 @@ class FaceWatcher(private val context: Context, private val onResult: (FaceResul
     private var bound = false
     private val looking = AtomicBoolean(false)
     @Volatile private var frames = 0
+    @Volatile private var brightest = 0
     @Volatile private var lastExtra = 0
     var onError: ((String) -> Unit)? = null
 
@@ -101,13 +106,16 @@ class FaceWatcher(private val context: Context, private val onResult: (FaceResul
     fun look() {
         if (!looking.compareAndSet(false, true)) return
         frames = 0
+        brightest = 0
         bind {
             registry.currentState = Lifecycle.State.RESUMED // opens the camera
             main.postDelayed(timeout, LOOK_TIMEOUT_MS)
         }
     }
 
-    private val timeout = Runnable { finish(FaceResult(false, false, lastExtra)) }
+    private val timeout = Runnable {
+        finish(FaceResult(false, false, lastExtra, tooDark = brightest < DARK_LUMA, brightness = brightest))
+    }
 
     private fun finish(r: FaceResult) {
         if (!looking.compareAndSet(true, false)) return
@@ -146,6 +154,7 @@ class FaceWatcher(private val context: Context, private val onResult: (FaceResul
             frames++
             // Skip the first couple of frames while auto-exposure settles.
             if (frames <= SKIP_FRAMES) return
+            brightest = maxOf(brightest, averageLuma(media))
             val order = listOf(lastExtra) + listOf(0, 90, 270, 180).filter { it != lastExtra }
             for (extra in order) {
                 val image = InputImage.fromMediaImage(media, (base + extra) % 360)
@@ -156,10 +165,14 @@ class FaceWatcher(private val context: Context, private val onResult: (FaceResul
                 val eyesOpen = eyes.isEmpty() || eyes.max() > EYES_OPEN
                 // The camera sees you mirrored, so a face that needed turning by `extra`
                 // clockwise in the camera image has its head pointing `extra` clockwise on the screen.
-                finish(FaceResult(true, eyesOpen, extra))
+                Log.d(TAG, "face at +$extra° (camera $base°), eyes open $eyesOpen, brightness $brightest")
+                finish(FaceResult(true, eyesOpen, extra, brightness = brightest))
                 return
             }
-            if (frames >= SKIP_FRAMES + MAX_FRAMES) finish(FaceResult(false, false, lastExtra))
+            if (frames >= SKIP_FRAMES + MAX_FRAMES) {
+                Log.d(TAG, "no face, brightest frame $brightest")
+                finish(FaceResult(false, false, lastExtra, tooDark = brightest < DARK_LUMA, brightness = brightest))
+            }
         } catch (e: Exception) {
             Log.w(TAG, "face detection failed", e)
         } finally {
@@ -167,8 +180,31 @@ class FaceWatcher(private val context: Context, private val onResult: (FaceResul
         }
     }
 
+    /** Mean brightness 0–255 of the picture, from every 8th pixel of the Y (luma) plane. */
+    private fun averageLuma(media: android.media.Image): Int {
+        val plane = media.planes[0]
+        val buf = plane.buffer
+        val rowStride = plane.rowStride
+        val px = plane.pixelStride
+        var sum = 0L
+        var n = 0
+        var y = 0
+        while (y < media.height) {
+            var x = 0
+            while (x < media.width) {
+                val i = y * rowStride + x * px
+                if (i < buf.limit()) { sum += buf.get(i).toInt() and 0xFF; n++ }
+                x += 8
+            }
+            y += 8
+        }
+        return if (n == 0) 0 else (sum / n).toInt()
+    }
+
     companion object {
         private const val TAG = "FaceWatcher"
+        /** Below this the picture is too dark to judge, so "no face" means "can't tell". */
+        private const val DARK_LUMA = 30
         private const val LOOK_TIMEOUT_MS = 3_000L
         private const val SKIP_FRAMES = 2
         private const val MAX_FRAMES = 6
