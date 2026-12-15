@@ -91,6 +91,7 @@ class AwakeService : LifecycleService() {
     private var lastTooDarkAt = 0L
     /** The last look found nobody: while a sighting is still running, retry quickly. */
     private var lastLookMissed = false
+    private var lastFgRetryAt = 0L
     /** A sighting keeps "Looking" until then; its length is fixed when it happens (cooling down can't cut it short). */
     private var faceSeenUntil = 0L
     private var lastBrightness: Int? = null
@@ -167,7 +168,7 @@ class AwakeService : LifecycleService() {
             when (i.action) {
                 Intent.ACTION_SCREEN_OFF -> {
                     if (screenOn) EventLog.add(LogKind.OFF, "Screen turned off" + if (wasAwake) "" else lastOffWhy)
-                    screenOn = false; face.cancel(); endWarning(); asleepHold = false; eyesClosedSince = 0; rearmWarning = false; lookedUntil = 0
+                    screenOn = false; face.cancel(); lookStartedAt = 0; endWarning(); asleepHold = false; eyesClosedSince = 0; rearmWarning = false; lookedUntil = 0
                     // You turned the screen off: Caffeinate (and its timer) ends with it, if you want that.
                     val s = SettingsStore.value
                     if (s.keepOn && s.caffeinateOffWithScreen) {
@@ -427,7 +428,9 @@ class AwakeService : LifecycleService() {
 
     /** (Re)enters the foreground, including the camera type only when the camera is needed and allowed. */
     private fun goForeground() {
-        val wantCamera = settings.needsCamera && hasCameraPermission
+        // Read fresh here (not the 5 s cache): this runs right after the permission is granted.
+        val wantCamera = settings.needsCamera &&
+            ContextCompat.checkSelfPermission(this, Manifest.permission.CAMERA) == PackageManager.PERMISSION_GRANTED
         val n = buildNotification(lastNotif ?: NotifContent("Awake", "Starting…", "", false))
         if (Build.VERSION.SDK_INT < 34) {
             if (fgTypes == -1) startForeground(NOTIF_ID, n)
@@ -538,12 +541,17 @@ class AwakeService : LifecycleService() {
             guardReason = guard
         }
         updateHeat(now, base.keepOn)
+        // Camera allowed now but the service was started without camera access: ask again (at most every 10 s).
+        if (settings.needsCamera && hasCameraPermission && !cameraUsable && now - lastFgRetryAt > 10_000) {
+            lastFgRetryAt = now; fgTypes = -2; goForeground()
+        }
         val cameraOk = cameraUsable && guard == null && heatLevel < 2
 
         // The app in front, and its rule. The inner screen can have its own rotation.
         val isUnfolded = unfolded
         val rulesLive = s.rulesLive
-        val pkg = if (rulesLive && screenOn) apps.poll() else null
+        // Not on the lock screen: the last app before the screen went off isn't what you're looking at.
+        val pkg = if (rulesLive && screenOn && !keyguardLocked) apps.poll() else null
         val rule = pkg?.let { s.ruleFor(it) }
         val rotationMode = rule?.rotation ?: (if (isUnfolded) s.unfoldedRotation else null) ?: s.rotation
         val appLabel = pkg?.let { apps.label(it) }

@@ -120,6 +120,7 @@ class FaceWatcher(private val context: Context, private val onResult: (FaceResul
         darkFrames = 0
         brightest = 0
         bind {
+            if (!looking.get()) return@bind // cancelled (screen off) while the camera was being set up
             registry.currentState = Lifecycle.State.RESUMED // opens the camera
             main.postDelayed(timeout, LOOK_TIMEOUT_MS)
         }

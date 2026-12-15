@@ -33,6 +33,11 @@ class CommandReceiver : BroadcastReceiver() {
     }
 
     override fun onReceive(context: Context, intent: Intent) {
+        // Any app can send this: a malformed extra must not crash Awake (and its service with it).
+        runCatching { handle(context, intent) }.onFailure { android.util.Log.w("Awake", "bad command", it) }
+    }
+
+    private fun handle(context: Context, intent: Intent) {
         if (intent.action != ACTION) return
         SettingsStore.init(context)
         EventLog.init(context)
@@ -132,5 +137,17 @@ class EyesTileService : TileService() {
     private fun refresh() {
         val on = SettingsStore.value.faceMode
         Tiles.set(qsTile, on, if (on) "Watching" else "Off")
+    }
+}
+
+/**
+ * After a reboot or an update the service isn't restarted by Android, and a rotation lock Awake set would stay stuck:
+ * start it again so it carries on (or gives rotation back to you).
+ */
+class RestartReceiver : android.content.BroadcastReceiver() {
+    override fun onReceive(context: Context, intent: Intent) {
+        if (intent.action != Intent.ACTION_BOOT_COMPLETED && intent.action != Intent.ACTION_MY_PACKAGE_REPLACED) return
+        SettingsStore.init(context)
+        AwakeService.sync(context)
     }
 }

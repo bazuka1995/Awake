@@ -110,7 +110,7 @@ object Scheduler {
                 TriggerKind.ASLEEP -> if (lastAsleepAt >= startMs) lastAsleepAt else startMs + 16 * 3_600_000L
                 else -> {
                     val endMin = minutesOf(s.end, day, lat, lon)!!
-                    day.atMinute(endMin).let { if (it <= startMs) it + 86_400_000L else it }
+                    day.atMinute(endMin).let { if (it <= startMs) (day.clone() as Calendar).apply { add(Calendar.DAY_OF_YEAR, 1) }.atMinute(endMin) else it } // next day by the calendar (DST-safe)
                 }
             }
             if (nowMs < endMs) return true
