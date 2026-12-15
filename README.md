@@ -1,28 +1,65 @@
 # Awake
 An Android app to stop your phone from going to sleep. It combines the ideas behind Wakey and KinScreen, and adds rotation control that follows your face.
 
-## Sections (the floating pill at the bottom)
+## Tabs (the floating pill at the bottom)
 
-- **Wakey**: a big button keeps the screen on, with an optional timer (15 min to 2 h) and an "always on while charging" option. There's also a "Stay awake" Quick Settings tile.
-- **KinScreen**
+Each tab starts with a status card and a "Right now" card that shows what that section is seeing and deciding. Tap the status card to see the history.
+
+- **Eyes (Eye presence)**
+  - A big keep-on button with an optional timer (15 min to 2 h), and "keep on while charging".
+  - *Keep on while I'm looking*: the front camera checks for your face every few seconds, optionally only when your eyes are open. When it's too dark for the camera, it can fall back to Hand presence.
+  - *Dim first*: before the screen goes off, it dims for a few seconds. Touch the screen or look at it to keep it on.
+  - *Pause when I fall asleep*: while a video or music plays, if your eyes stay closed for the time you set, it pauses playback and lets the screen sleep.
+- **Hand (Hand presence)**
   - *Angle*: keep on while the phone is tilted within a range (0° flat face up, 90° upright, 180° face down above you).
-  - *Not when resting on a surface*: lying on your back with the phone above your face and lying face down on a table both read about 180°. A phone in your hand always wobbles slightly, so the angle only counts while the gyroscope sees that wobble, and not when the proximity sensor is covered face down.
+  - *Not when resting on a surface*: lying back with the phone above your face and lying face down on a table both read about 180°. A phone in your hand always wobbles slightly, so the angle only counts while the gyroscope sees that wobble, and not when the proximity sensor is covered face down.
   - *In your hand*: keep on at any angle while the phone moves like it's held.
-  - *Looking*: the front camera checks for your face every few seconds, optionally only when your eyes are open. If every other rule says sleep, it checks for you first.
-- **Rotate**: System, always Portrait (in every app, even lying on your side), or *Follow face*, which turns the screen to match which way your head points instead of which way is down.
-- **Settings**: permissions, how often the camera checks, and "turn everything off".
+  - *Setup wizard*: three 6-second steps (in your hand, put down, lying back) tune the wobble threshold and the angle range to you.
+- **Rotate**
+  - *System*: Android's own rotation setting is in charge.
+  - *Auto*: the screen turns with the phone.
+  - *Portrait*: always portrait, in every app, even lying on your side.
+  - *Follow face*: the screen turns to match which way your head points instead of which way is down.
+  - The inner (unfolded) screen can have its own rotation, and can keep the screen on while unfolded.
+- **Apps**: per-app rules (rotation and keep-on), and presets such as "Video apps" and "Photo apps" that set many apps at once.
+- **Settings**
+  - Permissions and the status notification, which can also show as an Android 16 Live Update.
+  - *Schedules*: change settings from a time, sunrise or sunset, until a time, sunrise, sunset or until you fall asleep.
+  - *Battery guard*: pauses camera checks when the battery is low or the phone is hot.
+  - *MacroDroid / Tasker* commands, the history, and "turn everything off".
 
 All the rules work together: the screen stays on if any one of them says so.
+
+## Quick Settings tiles and widget
+
+- Tiles: **Stay awake** (keep-on button), **Rotation** (cycles the modes) and **Eye presence**.
+- A home screen widget shows what's keeping the screen on, with Keep on, Eyes and Rotation buttons.
+
+## Automation (MacroDroid, Tasker)
+
+Send a broadcast with action `dev.awake.COMMAND` and any of these extras:
+
+| Extra | Values |
+|---|---|
+| `keep_on` | `true`, `false` or `toggle` |
+| `timer` | minutes (used with `keep_on`) |
+| `rotation` | `system`, `auto`, `portrait` or `face` |
+| `eyes`, `hand`, `angle`, `asleep`, `charging`, `schedules`, `app_rules` | `true`, `false` or `toggle` |
+| `all_off` | anything |
+
+Awake broadcasts `dev.awake.STATE` whenever what keeps the screen on changes. Its extras are `awake` (true or false), `reasons`, `rotation` and `app`.
 
 ## How it works
 
 - A foreground service holds an invisible 1×1 overlay window with `FLAG_KEEP_SCREEN_ON` and a `screenOrientation` request. Android applies both whatever app is open. Without the overlay permission it falls back to a screen wake lock, which keeps the screen on but can't rotate it.
+- The inner screen of a foldable ignores apps' rotation requests, so Awake also sets the system rotation lock. That needs "Modify system settings". Your own rotation setting is put back afterwards.
 - Face checks use CameraX and ML Kit face detection (bundled model, works offline). The camera opens for about a second per check, then closes. Each frame is searched at four rotations, so a sideways face is still found, and the rotation that finds it tells the app which way your head points.
+- App rules use Usage access to see which app is open.
 
 ## Build
 
 Open the folder in Android Studio, or run `./gradlew assembleDebug`. You need JDK 17 and Android SDK 37. Install the APK from `app/build/outputs/apk/debug/`.
 
-## Permissions to grant on first run
+## Permissions
 
-Display over other apps, Camera (for face features), Notifications, and Unrestricted battery. The Settings tab has a button for each one.
+These are asked for when a feature needs them, and the Settings tab has a button for each: Display over other apps, Modify system settings, Usage access, Camera, Notifications and Unrestricted battery. Location (approximate) is asked for only to work out sunrise and sunset for schedules.

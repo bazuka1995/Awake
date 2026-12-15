@@ -3,4 +3,5 @@
     <string name="tile_label">Stay awake</string>
     <string name="tile_rotate">Rotation</string>
     <string name="tile_eyes">Eye presence</string>
+    <string name="widget_description">What is keeping the screen on, with keep-on, eye presence and rotation buttons</string>
 </resources>

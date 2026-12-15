@@ -53,4 +53,6 @@ dependencies {
     implementation(libs.camera.lifecycle)
     // Bundled model: works offline, no Google Play services download.
     implementation(libs.mlkit.face)
+    implementation(libs.glance.appwidget)
+    implementation(libs.glance.material3)
 }

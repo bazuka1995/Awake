@@ -119,6 +119,7 @@ class AwakeService : LifecycleService() {
     private var lastOrientation: Int? = null
     private var lastRulePkg: String? = null
     private var lastStateKey: Any? = null
+    private var lastWidgetKey: Any? = null
 
     private val receiver = object : BroadcastReceiver() {
         override fun onReceive(c: Context, i: Intent) {
@@ -210,6 +211,8 @@ class AwakeService : LifecycleService() {
         face.shutdown()
         screen.release()
         StatusStore.flow.value = Status(running = false)
+        val app = applicationContext
+        kotlinx.coroutines.CoroutineScope(kotlinx.coroutines.Dispatchers.Default).launch { AwakeWidget.refresh(app) }
         Tiles.refreshAll(this)
         super.onDestroy()
     }
@@ -569,6 +572,12 @@ class AwakeService : LifecycleService() {
             cameraSecondsToday = (cameraMsToday / 1000).toInt(),
         )
         StatusStore.flow.value = status
+        // Home screen widget: redraw when what it shows changes.
+        val widgetKey = listOf(status.running, status.awake, status.reasons, status.warningSec, status.orientationLabel, base.keepOn, base.faceMode, base.rotation)
+        if (widgetKey != lastWidgetKey) {
+            lastWidgetKey = widgetKey
+            lifecycleScope.launch { AwakeWidget.refresh(this@AwakeService) }
+        }
         updateNotification(status, s, faceKnown = head != null && headAngle != null && now - headSeenAt < HEAD_MEMORY_MS)
     }
 
