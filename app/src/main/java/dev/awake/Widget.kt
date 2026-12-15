@@ -76,6 +76,9 @@ private data class WidgetModel(
     val sub: String?,
     val rotationLine: String?,
     val faceLine: String?,
+    /** Short forms for a narrow widget, so the lines aren't cut off. */
+    val rotationShort: String?,
+    val faceShort: String?,
     val keepOn: Boolean,
     val eyes: Boolean,
     val rotation: RotationMode,
@@ -118,6 +121,13 @@ private fun widgetModel(s: Settings, st: Status): WidgetModel {
         },
         faceLine = if (!st.running || !usesFace) null
             else (lastSeen?.let { "Saw you at $it" } ?: "Haven't seen you yet") + " · $checking",
+        rotationShort = if (!st.running) null else when (st.rotationMode) {
+            RotationMode.SYSTEM -> "System"
+            RotationMode.AUTO -> "Auto-rotate"
+            RotationMode.PORTRAIT -> "Portrait"
+            RotationMode.FACE -> st.orientationLabel
+        },
+        faceShort = if (!st.running || !usesFace) null else lastSeen?.let { "Saw you $it" } ?: "Not seen yet",
         keepOn = s.keepOn,
         eyes = s.faceMode,
         rotation = s.rotation,
@@ -158,8 +168,8 @@ private fun Content(m: WidgetModel) {
             }
             if (tall) {
                 Spacer(GlanceModifier.height(10.dp))
-                m.rotationLine?.let { InfoLine(R.drawable.ic_rotate, it, fgDim) }
-                m.faceLine?.let { Spacer(GlanceModifier.height(4.dp)); InfoLine(R.drawable.ic_face, it, fgDim) }
+                (if (wide) m.rotationLine else m.rotationShort)?.let { InfoLine(R.drawable.ic_rotate, it, fgDim) }
+                (if (wide) m.faceLine else m.faceShort)?.let { Spacer(GlanceModifier.height(4.dp)); InfoLine(R.drawable.ic_face, it, fgDim) }
             }
             Spacer(GlanceModifier.defaultWeight())
             Row(GlanceModifier.fillMaxWidth()) {
