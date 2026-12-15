@@ -83,6 +83,7 @@ class MainActivity : ComponentActivity() {
                 notifications = Build.VERSION.SDK_INT < 33 || has(Manifest.permission.POST_NOTIFICATIONS),
                 batteryUnrestricted = getSystemService(PowerManager::class.java).isIgnoringBatteryOptimizations(packageName),
                 writeSettings = SysSettings.System.canWrite(this@MainActivity),
+                usageAccess = ForegroundApp(this@MainActivity).permitted,
                 askOverlay = {
                     startActivity(Intent(SysSettings.ACTION_MANAGE_OVERLAY_PERMISSION, Uri.parse("package:$packageName")))
                 },
@@ -94,6 +95,9 @@ class MainActivity : ComponentActivity() {
                     if (Build.VERSION.SDK_INT >= 33) notifLauncher.launch(Manifest.permission.POST_NOTIFICATIONS)
                 },
                 askBattery = { requestBatteryExemption() },
+                askUsageAccess = {
+                    startActivity(Intent(SysSettings.ACTION_USAGE_ACCESS_SETTINGS, Uri.parse("package:$packageName")))
+                },
                 askWriteSettings = {
                     startActivity(Intent(SysSettings.ACTION_MANAGE_WRITE_SETTINGS, Uri.parse("package:$packageName")))
                 },
@@ -118,6 +122,7 @@ class MainActivity : ComponentActivity() {
                     Tab.Wakey -> WakeyScreen(settings, status)
                     Tab.Kin -> KinScreen(settings, status, perms)
                     Tab.Rotate -> RotateScreen(settings, status, perms)
+                    Tab.Apps -> AppsScreen(settings, status, perms)
                     Tab.App -> AppSettingsScreen(settings, status, perms)
                 }
             }

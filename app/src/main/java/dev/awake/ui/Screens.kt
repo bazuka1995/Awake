@@ -24,6 +24,7 @@ enum class Tab(val label: String, val icon: ImageVector) {
     Wakey("Wakey", Icons.Rounded.Coffee),
     Kin("KinScreen", Icons.Rounded.Visibility),
     Rotate("Rotate", Icons.Rounded.ScreenRotation),
+    Apps("Apps", Icons.Rounded.Apps),
     App("Settings", Icons.Rounded.Settings),
 }
 
@@ -34,11 +35,13 @@ data class Perms(
     val notifications: Boolean,
     val batteryUnrestricted: Boolean,
     val writeSettings: Boolean,
+    val usageAccess: Boolean,
     val askOverlay: () -> Unit,
     val askCamera: (then: () -> Unit) -> Unit,
     val askNotifications: () -> Unit,
     val askBattery: () -> Unit,
     val askWriteSettings: () -> Unit,
+    val askUsageAccess: () -> Unit,
 )
 
 /** The scrolling page every tab uses: a big title, a status card, then the tab's groups. */
@@ -294,7 +297,7 @@ fun RotateScreen(s: Settings, status: Status, perms: Perms) = Page("Rotate", sta
     SettingsGroup("Screen rotation", listOf {
         Column(Modifier.padding(16.dp)) {
             ChoiceGroup(
-                listOf(RotationMode.SYSTEM to "System", RotationMode.PORTRAIT to "Portrait", RotationMode.FACE to "Follow face"),
+                listOf(RotationMode.SYSTEM to "System", RotationMode.AUTO to "Auto", RotationMode.PORTRAIT to "Portrait", RotationMode.FACE to "Face"),
                 s.rotation,
                 { mode ->
                     if (mode == RotationMode.FACE) perms.askCamera { SettingsStore.update { it.copy(rotation = mode) } }
@@ -306,6 +309,7 @@ fun RotateScreen(s: Settings, status: Status, perms: Perms) = Page("Rotate", sta
             Text(
                 when (s.rotation) {
                     RotationMode.SYSTEM -> "Awake leaves rotation to Android."
+                    RotationMode.AUTO -> "Auto-rotate: the screen turns with the phone, on both screens."
                     RotationMode.PORTRAIT -> "Always portrait, in every app, even lying on your side."
                     RotationMode.FACE -> "Turns the screen to match which way your eyes are, not which way is down. " +
                         "Lying on your side, a phone held upright stays portrait to you."
@@ -357,6 +361,10 @@ fun AppSettingsScreen(s: Settings, status: Status, perms: Perms) = Page("Setting
                 Icons.Rounded.ScreenLockRotation, { granted(perms.writeSettings, perms.askWriteSettings) }, perms.askWriteSettings)
         },
         {
+            ActionRow("Usage access", "For app rules: lets Awake see which app is open",
+                Icons.Rounded.Apps, { granted(perms.usageAccess, perms.askUsageAccess) }, perms.askUsageAccess)
+        },
+        {
             ActionRow("Camera", "To see whether you're looking, and which way",
                 Icons.Rounded.PhotoCamera, { granted(perms.camera) { perms.askCamera {} } }) { perms.askCamera {} }
         },
@@ -377,12 +385,14 @@ fun AppSettingsScreen(s: Settings, status: Status, perms: Perms) = Page("Setting
                 onValueChangeFinished = { SettingsStore.update { it.copy(faceIntervalSec = every.roundToInt()) } })
         }
     })
+    SettingsGroup("Notification", listOf {
+        SwitchRow("Always show status", "What's keeping the screen on, the app rule and rotation, with quick buttons. " +
+            "Off: only shown while something is on.",
+            s.statusNotification, { v -> SettingsStore.update { it.copy(statusNotification = v) } }, Icons.Rounded.Info)
+    })
     SettingsGroup(null, listOf {
-        ActionRow("Turn everything off", "Stops Awake until you turn something on again", Icons.Rounded.PowerSettingsNew) {
-            SettingsStore.update {
-                it.copy(keepOn = false, timerEndsAt = 0, whileCharging = false, tiltMode = false,
-                    faceMode = false, rotation = RotationMode.SYSTEM)
-            }
+        ActionRow("Turn everything off", "Including app rules; your settings are kept for next time", Icons.Rounded.PowerSettingsNew) {
+            SettingsStore.update { it.allOff() }
         }
     })
     Text(

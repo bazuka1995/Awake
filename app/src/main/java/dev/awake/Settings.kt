@@ -5,8 +5,24 @@ import android.content.SharedPreferences
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import org.json.JSONArray
+import org.json.JSONObject
 
-enum class RotationMode { SYSTEM, PORTRAIT, FACE }
+enum class RotationMode(val label: String) {
+    /** Leave rotation alone. */
+    SYSTEM("System"),
+    /** Turn the phone and the screen follows gravity (Android's auto-rotate). */
+    AUTO("Auto-rotate"),
+    PORTRAIT("Portrait"),
+    /** Follow which way your eyes are, not which way is down. */
+    FACE("Follow face"),
+}
+
+/** What Awake does while one app is in front. [rotation] null = use the default from the Rotate tab. */
+data class AppRule(val rotation: RotationMode? = null, val keepOn: Boolean = false)
+
+/** One rule shared by a group of apps, e.g. all video apps. An app's own rule overrides its preset. */
+data class Preset(val id: String, val name: String, val rule: AppRule, val apps: Set<String>)
 
 data class Settings(
     /** Wakey-style: keep the screen on no matter what. */
@@ -40,9 +56,33 @@ data class Settings(
     val rotation: RotationMode = RotationMode.SYSTEM,
     /** Flips the two landscape directions, in case Follow face turns the picture the wrong way. */
     val swapSides: Boolean = false,
+
+    /** Per-app rules, by package name. */
+    val appRules: Map<String, AppRule> = emptyMap(),
+    /** Rules shared by groups of apps. */
+    val presets: List<Preset> = emptyList(),
+    /** Master switch for all app rules ("All off" turns it off). */
+    val appRulesOn: Boolean = true,
+    /** Keep a status notification up even when nothing is switched on. */
+    val statusNotification: Boolean = true,
 ) {
-    val needsService get() = keepOn || whileCharging || tiltMode || heldMode || faceMode || rotation != RotationMode.SYSTEM
-    val needsCamera get() = faceMode || rotation == RotationMode.FACE
+    private val anyRules get() = appRules.isNotEmpty() || presets.any { it.apps.isNotEmpty() }
+    val needsService get() = keepOn || whileCharging || tiltMode || heldMode || faceMode ||
+        rotation != RotationMode.SYSTEM || (appRulesOn && anyRules) || statusNotification
+    val needsCamera get() = faceMode || rotation == RotationMode.FACE ||
+        (appRulesOn && (appRules.values + presets.map { it.rule }).any { it.rotation == RotationMode.FACE })
+    val rulesLive get() = appRulesOn && anyRules
+
+    /** The rule for an app: its own, else its preset's. */
+    fun ruleFor(pkg: String): AppRule? = appRules[pkg] ?: presets.firstOrNull { pkg in it.apps }?.rule
+
+    /** Where an app's rule comes from, for display: "own rule", a preset's name, or null. */
+    fun ruleSource(pkg: String): String? =
+        if (pkg in appRules) "own rule" else presets.firstOrNull { pkg in it.apps }?.name
+
+    /** Everything off (rules and settings kept for next time). */
+    fun allOff() = copy(keepOn = false, timerEndsAt = 0, whileCharging = false, tiltMode = false, heldMode = false,
+        faceMode = false, rotation = RotationMode.SYSTEM, appRulesOn = false)
 }
 
 object SettingsStore {
@@ -72,8 +112,12 @@ object SettingsStore {
             faceIntervalSec = sp.getInt("faceIntervalSec", d.faceIntervalSec),
             faceGraceSec = sp.getInt("faceGraceSec", d.faceGraceSec),
             darkFallback = sp.getBoolean("darkFallback", d.darkFallback),
-            rotation = runCatching { RotationMode.valueOf(sp.getString("rotation", null)!!) }.getOrDefault(d.rotation),
+            rotation = rotationOf(sp.getString("rotation", null)) ?: d.rotation,
             swapSides = sp.getBoolean("swapSides", d.swapSides),
+            appRules = decodeRules(sp.getString("appRules", null)),
+            presets = decodePresets(sp.getString("presets", null)),
+            appRulesOn = sp.getBoolean("appRulesOn", d.appRulesOn),
+            statusNotification = sp.getBoolean("statusNotification", d.statusNotification),
         )
     }
 
@@ -99,6 +143,10 @@ object SettingsStore {
             .putBoolean("darkFallback", s.darkFallback)
             .putString("rotation", s.rotation.name)
             .putBoolean("swapSides", s.swapSides)
+            .putString("appRules", encodeRules(s.appRules))
+            .putString("presets", encodePresets(s.presets))
+            .putBoolean("appRulesOn", s.appRulesOn)
+            .putBoolean("statusNotification", s.statusNotification)
             .apply()
         state.value = s
     }
@@ -110,7 +158,75 @@ object SettingsStore {
             timerEndsAt = if (on && it.timerMinutes > 0) System.currentTimeMillis() + it.timerMinutes * 60_000L else 0,
         )
     }
+
+    fun setRule(pkg: String, rule: AppRule?) = update {
+        it.copy(appRules = if (rule == null) it.appRules - pkg else it.appRules + (pkg to rule))
+    }
+
+    private fun rotationOf(name: String?) = RotationMode.entries.firstOrNull { it.name == name }
+
+    private fun encodeRules(rules: Map<String, AppRule>) = JSONObject().apply {
+        rules.forEach { (pkg, r) ->
+            put(pkg, JSONObject().put("rotation", r.rotation?.name ?: "").put("keepOn", r.keepOn))
+        }
+    }.toString()
+
+    fun setPreset(p: Preset) = update { s ->
+        val i = s.presets.indexOfFirst { it.id == p.id }
+        s.copy(presets = if (i < 0) s.presets + p else s.presets.toMutableList().also { it[i] = p })
+    }
+
+    fun removePreset(id: String) = update { s -> s.copy(presets = s.presets.filter { it.id != id }) }
+
+    private fun ruleJson(r: AppRule) = JSONObject().put("rotation", r.rotation?.name ?: "").put("keepOn", r.keepOn)
+    private fun ruleOf(o: JSONObject) = AppRule(rotationOf(o.optString("rotation")), o.optBoolean("keepOn"))
+
+    private fun encodePresets(presets: List<Preset>) = JSONArray().apply {
+        presets.forEach { p ->
+            put(JSONObject().put("id", p.id).put("name", p.name).put("rule", ruleJson(p.rule)).put("apps", JSONArray(p.apps.toList())))
+        }
+    }.toString()
+
+    private fun decodePresets(json: String?): List<Preset> = runCatching {
+        val a = JSONArray(json ?: return emptyList())
+        (0 until a.length()).map { i ->
+            val o = a.getJSONObject(i)
+            val apps = o.getJSONArray("apps")
+            Preset(o.getString("id"), o.getString("name"), ruleOf(o.getJSONObject("rule")),
+                (0 until apps.length()).map { apps.getString(it) }.toSet())
+        }
+    }.getOrDefault(emptyList())
+
+    private fun decodeRules(json: String?): Map<String, AppRule> = runCatching {
+        val o = JSONObject(json ?: return emptyMap())
+        o.keys().asSequence().associateWith { pkg ->
+            val r = o.getJSONObject(pkg)
+            AppRule(rotationOf(r.optString("rotation")), r.optBoolean("keepOn"))
+        }
+    }.getOrDefault(emptyMap())
 }
+
+/**
+ * Built-in presets, offered with whichever of their apps are installed.
+ * Video apps follow your face (rotate when you turn the phone, stay portrait lying on your side);
+ * they keep the screen on themselves while playing, so a paused video can still sleep.
+ * Photo apps also keep the screen on while you look.
+ */
+val BuiltInPresets = listOf(
+    Preset(
+        "video", "Video apps", AppRule(RotationMode.FACE),
+        setOf(
+            "com.google.android.youtube", "com.netflix.mediaclient", "au.com.kayosports", "com.disney.disneyplus",
+            "au.com.stan.and", "com.amazon.avod.thirdpartyclient", "com.sbs.ondemand.android",
+            "com.google.android.videos", "com.synology.dsvideo", "au.net.abc.iview", "com.binge.android",
+            "com.plexapp.android", "org.videolan.vlc", "com.google.android.apps.youtube.kids",
+        ),
+    ),
+    Preset(
+        "photos", "Photo apps", AppRule(RotationMode.FACE, keepOn = true),
+        setOf("com.google.android.apps.photos", "com.google.android.apps.photosgo", "com.synology.dsphoto"),
+    ),
+)
 
 /** Live readings published by the service for the UI. */
 data class Status(
@@ -131,6 +247,11 @@ data class Status(
     /** Which way the user's head points, in degrees clockwise from the top of the phone. */
     val headAngle: Int? = null,
     val orientationLabel: String = "System",
+    /** The rotation mode in effect right now, and whether an app rule chose it. */
+    val rotationMode: RotationMode = RotationMode.SYSTEM,
+    val foregroundApp: String? = null,
+    val foregroundLabel: String? = null,
+    val appRuleActive: Boolean = false,
     val timerLeftSec: Int? = null,
     val note: String? = null,
 )

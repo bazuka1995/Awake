@@ -1,0 +1,321 @@
+package dev.awake.ui
+
+import android.content.Context
+import android.content.Intent
+import android.content.pm.PackageManager
+import androidx.compose.foundation.Image
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.rounded.*
+import androidx.compose.material3.*
+import androidx.compose.runtime.*
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.ImageBitmap
+import androidx.compose.ui.graphics.asImageBitmap
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.unit.dp
+import androidx.core.graphics.drawable.toBitmap
+import dev.awake.AppRule
+import dev.awake.BuiltInPresets
+import dev.awake.Preset
+import dev.awake.RotationMode
+import dev.awake.Settings
+import dev.awake.SettingsStore
+import dev.awake.Status
+
+private data class AppInfo(val pkg: String, val label: String)
+
+private fun launcherApps(context: Context): List<AppInfo> {
+    val pm = context.packageManager
+    val intent = Intent(Intent.ACTION_MAIN).addCategory(Intent.CATEGORY_LAUNCHER)
+    return pm.queryIntentActivities(intent, PackageManager.ResolveInfoFlags.of(0))
+        .map { AppInfo(it.activityInfo.packageName, it.loadLabel(pm).toString()) }
+        .filter { it.pkg != context.packageName }
+        .distinctBy { it.pkg }
+        .sortedBy { it.label.lowercase() }
+}
+
+private fun isInstalled(context: Context, pkg: String) =
+    runCatching { context.packageManager.getApplicationInfo(pkg, PackageManager.ApplicationInfoFlags.of(0)) }.isSuccess
+
+private fun labelOf(context: Context, pkg: String) = runCatching {
+    val pm = context.packageManager
+    pm.getApplicationLabel(pm.getApplicationInfo(pkg, PackageManager.ApplicationInfoFlags.of(0))).toString()
+}.getOrDefault(pkg)
+
+@Composable
+private fun AppIcon(pkg: String, size: Int = 40) {
+    val context = LocalContext.current
+    val icon: ImageBitmap? = remember(pkg) {
+        runCatching { context.packageManager.getApplicationIcon(pkg).toBitmap(128, 128).asImageBitmap() }.getOrNull()
+    }
+    if (icon != null) Image(icon, null, Modifier.size(size.dp).clip(RoundedCornerShape((size / 3).dp)))
+    else Icon(Icons.Rounded.Android, null, Modifier.size(size.dp))
+}
+
+private fun ruleSummary(r: AppRule) = listOfNotNull(
+    r.rotation?.label ?: "Default rotation",
+    "keep on".takeIf { r.keepOn },
+).joinToString(" · ")
+
+@Composable
+fun AppsScreen(s: Settings, status: Status, perms: Perms) = Page("Apps", status) {
+    val context = LocalContext.current
+    var editingApp by remember { mutableStateOf<String?>(null) }
+    var editingPreset by remember { mutableStateOf<String?>(null) }
+    var pickingSingle by remember { mutableStateOf(false) }
+
+    // Changing a rule to Follow face needs the camera.
+    fun save(rule: AppRule, then: () -> Unit) {
+        if (rule.rotation == RotationMode.FACE) perms.askCamera(then) else then()
+    }
+
+    if (!perms.usageAccess) {
+        NoteCard("App rules need \"Usage access\" to know which app is open. Tap Allow in the Settings tab.")
+    }
+    SettingsGroup(null, listOf {
+        SwitchRow("App rules", "While one of these apps is open, its rule wins. Leaving the app puts things back.",
+            s.appRulesOn, { v -> SettingsStore.update { it.copy(appRulesOn = v) } }, Icons.Rounded.Apps)
+    })
+
+    // ----- Presets -----
+    SettingsGroup("Presets", buildList {
+        s.presets.forEach { p ->
+            add {
+                Surface(onClick = { editingPreset = p.id }, color = Color.Transparent) {
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(16.dp),
+                        modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 12.dp),
+                    ) {
+                        Column(Modifier.weight(1f)) {
+                            Text(p.name, style = MaterialTheme.typography.titleMedium)
+                            Text("${ruleSummary(p.rule)} · ${p.apps.size} apps", style = MaterialTheme.typography.bodyMedium,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant)
+                            Spacer(Modifier.height(8.dp))
+                            Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                                p.apps.take(7).forEach { AppIcon(it, 28) }
+                                if (p.apps.size > 7) Text("+${p.apps.size - 7}", style = MaterialTheme.typography.labelLarge,
+                                    modifier = Modifier.align(Alignment.CenterVertically))
+                            }
+                        }
+                        if (status.foregroundApp in p.apps && status.foregroundApp !in s.appRules) {
+                            Text("Open", style = MaterialTheme.typography.labelLarge, color = MaterialTheme.colorScheme.primary)
+                        }
+                        Icon(Icons.Rounded.ChevronRight, null)
+                    }
+                }
+            }
+        }
+        BuiltInPresets.filter { b -> s.presets.none { it.id == b.id } }.forEach { b ->
+            val installed = b.apps.filter { isInstalled(context, it) }.toSet()
+            if (installed.isNotEmpty()) add {
+                ActionRow(
+                    "Add \"${b.name}\" preset",
+                    "${ruleSummary(b.rule)}: " + installed.joinToString(", ") { labelOf(context, it) },
+                    if (b.id == "video") Icons.Rounded.Movie else Icons.Rounded.PhotoLibrary,
+                ) {
+                    save(b.rule) { SettingsStore.setPreset(b.copy(apps = installed)) }
+                }
+            }
+        }
+        add {
+            ActionRow("New preset", "Your own group of apps with one shared rule", Icons.Rounded.CreateNewFolder) {
+                val id = "custom-" + System.currentTimeMillis()
+                SettingsStore.setPreset(Preset(id, "My apps", AppRule(RotationMode.AUTO), emptySet()))
+                editingPreset = id
+            }
+        }
+    })
+
+    // ----- Single apps -----
+    val rules = s.appRules.entries.sortedBy { labelOf(context, it.key).lowercase() }
+    SettingsGroup("Single apps", buildList {
+        rules.forEach { (pkg, rule) ->
+            add {
+                Surface(onClick = { editingApp = pkg }, color = Color.Transparent) {
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(16.dp),
+                        modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 12.dp),
+                    ) {
+                        AppIcon(pkg)
+                        Column(Modifier.weight(1f)) {
+                            Text(labelOf(context, pkg), style = MaterialTheme.typography.titleMedium)
+                            val overrides = s.presets.firstOrNull { pkg in it.apps }?.name
+                            Text(ruleSummary(rule) + (overrides?.let { " · overrides $it" } ?: ""),
+                                style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                        }
+                        if (status.foregroundApp == pkg) {
+                            Text("Open", style = MaterialTheme.typography.labelLarge, color = MaterialTheme.colorScheme.primary)
+                        }
+                        Icon(Icons.Rounded.ChevronRight, null)
+                    }
+                }
+            }
+        }
+        add { ActionRow("Add an app", "A rule for one app; it overrides any preset the app is in", Icons.Rounded.Add) { pickingSingle = true } }
+    })
+    Text(
+        "Follow face rotates when you turn the phone, like auto-rotate, but stays portrait when you lie on your side " +
+            "with the phone upright. Video apps keep the screen on themselves while playing, so the Video preset " +
+            "leaves keep-on off and a paused video can still sleep.",
+        style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant,
+        modifier = Modifier.padding(horizontal = 32.dp, vertical = 12.dp),
+    )
+
+    editingApp?.let { pkg ->
+        val rule = s.appRules[pkg] ?: AppRule()
+        AlertDialog(
+            onDismissRequest = { editingApp = null },
+            icon = { AppIcon(pkg, 48) },
+            title = { Text(labelOf(context, pkg)) },
+            text = { RuleEditor(rule) { r -> save(r) { SettingsStore.setRule(pkg, r) } } },
+            confirmButton = { TextButton(onClick = { editingApp = null }) { Text("Done") } },
+            dismissButton = { TextButton(onClick = { SettingsStore.setRule(pkg, null); editingApp = null }) { Text("Remove") } },
+        )
+    }
+    editingPreset?.let { id ->
+        val p = s.presets.firstOrNull { it.id == id }
+        if (p == null) editingPreset = null
+        else PresetSheet(p, onSave = { np -> save(np.rule) { SettingsStore.setPreset(np) } },
+            onDelete = { SettingsStore.removePreset(id); editingPreset = null }, onDismiss = { editingPreset = null })
+    }
+    if (pickingSingle) {
+        AppPicker(
+            exclude = s.appRules.keys,
+            multi = false,
+            onDone = { picked ->
+                pickingSingle = false
+                picked.firstOrNull()?.let { pkg ->
+                    // Start from the preset's rule if the app is in one, so it's a tweak rather than a reset.
+                    SettingsStore.setRule(pkg, s.ruleFor(pkg) ?: AppRule(RotationMode.AUTO))
+                    editingApp = pkg
+                }
+            },
+            onDismiss = { pickingSingle = false },
+        )
+    }
+}
+
+/** Rotation choice and keep-on switch, shared by single-app rules and presets. */
+@Composable
+private fun RuleEditor(rule: AppRule, onChange: (AppRule) -> Unit) {
+    Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
+        Text("Rotation", style = MaterialTheme.typography.titleSmall)
+        val options = listOf<Pair<RotationMode?, String>>(
+            null to "Default", RotationMode.AUTO to "Auto", RotationMode.PORTRAIT to "Portrait", RotationMode.FACE to "Face",
+        )
+        ChoiceGroup(options, rule.rotation, { onChange(rule.copy(rotation = it)) })
+        Text(
+            when (rule.rotation) {
+                null -> "Uses the rotation from the Rotate tab."
+                RotationMode.SYSTEM -> "Leaves rotation alone."
+                RotationMode.AUTO -> "Turns the screen with the phone, like your MacroDroid flow."
+                RotationMode.PORTRAIT -> "Always portrait."
+                RotationMode.FACE -> "Rotates when you turn the phone, but stays the right way up for your eyes lying on your side."
+            },
+            style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant,
+        )
+        Row(
+            verticalAlignment = Alignment.CenterVertically,
+            modifier = Modifier.fillMaxWidth().clip(RoundedCornerShape(16.dp))
+                .clickable { onChange(rule.copy(keepOn = !rule.keepOn)) }.padding(vertical = 8.dp),
+        ) {
+            Column(Modifier.weight(1f)) {
+                Text("Keep screen on", style = MaterialTheme.typography.titleSmall)
+                Text("Whenever the app is open", style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant)
+            }
+            Switch(checked = rule.keepOn, onCheckedChange = { onChange(rule.copy(keepOn = it)) })
+        }
+    }
+}
+
+@Composable
+private fun PresetSheet(p: Preset, onSave: (Preset) -> Unit, onDelete: () -> Unit, onDismiss: () -> Unit) {
+    val context = LocalContext.current
+    var name by remember(p.id) { mutableStateOf(p.name) }
+    var adding by remember { mutableStateOf(false) }
+    ModalBottomSheet(onDismissRequest = { if (name.isNotBlank() && name != p.name) onSave(p.copy(name = name)); onDismiss() }) {
+        Column(
+            Modifier.fillMaxWidth().verticalScroll(rememberScrollState()).padding(horizontal = 24.dp).padding(bottom = 24.dp),
+            verticalArrangement = Arrangement.spacedBy(12.dp),
+        ) {
+            OutlinedTextField(
+                value = name, onValueChange = { name = it }, label = { Text("Preset name") }, singleLine = true,
+                shape = RoundedCornerShape(16.dp), modifier = Modifier.fillMaxWidth(),
+            )
+            RuleEditor(p.rule) { r -> onSave(p.copy(name = name.ifBlank { p.name }, rule = r)) }
+            HorizontalDivider()
+            Text("Apps (${p.apps.size})", style = MaterialTheme.typography.titleSmall)
+            p.apps.sortedBy { labelOf(context, it).lowercase() }.forEach { pkg ->
+                Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(16.dp)) {
+                    AppIcon(pkg, 36)
+                    Text(labelOf(context, pkg), style = MaterialTheme.typography.bodyLarge, modifier = Modifier.weight(1f))
+                    IconButton(onClick = { onSave(p.copy(apps = p.apps - pkg)) }) { Icon(Icons.Rounded.Close, "Remove") }
+                }
+            }
+            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                FilledTonalButton(onClick = { adding = true }) {
+                    Icon(Icons.Rounded.Add, null); Spacer(Modifier.width(8.dp)); Text("Add apps")
+                }
+                TextButton(onClick = onDelete) { Text("Delete preset") }
+            }
+        }
+    }
+    if (adding) {
+        AppPicker(
+            exclude = p.apps, multi = true,
+            onDone = { picked -> onSave(p.copy(apps = p.apps + picked)); adding = false },
+            onDismiss = { adding = false },
+        )
+    }
+}
+
+@Composable
+private fun AppPicker(exclude: Set<String>, multi: Boolean, onDone: (Set<String>) -> Unit, onDismiss: () -> Unit) {
+    val context = LocalContext.current
+    val all = remember { launcherApps(context) }
+    var query by remember { mutableStateOf("") }
+    var chosen by remember { mutableStateOf(emptySet<String>()) }
+    ModalBottomSheet(onDismissRequest = onDismiss) {
+        Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.padding(horizontal = 16.dp)) {
+            OutlinedTextField(
+                value = query, onValueChange = { query = it },
+                placeholder = { Text("Search apps") }, leadingIcon = { Icon(Icons.Rounded.Search, null) },
+                singleLine = true, shape = RoundedCornerShape(28.dp), modifier = Modifier.weight(1f),
+            )
+            if (multi) {
+                Spacer(Modifier.width(8.dp))
+                Button(onClick = { onDone(chosen) }, enabled = chosen.isNotEmpty()) { Text("Add ${chosen.size}") }
+            }
+        }
+        val shown = all.filter { it.pkg !in exclude && (query.isBlank() || it.label.contains(query, ignoreCase = true)) }
+        LazyColumn(Modifier.fillMaxWidth().heightIn(max = 520.dp), contentPadding = PaddingValues(vertical = 8.dp)) {
+            items(shown, key = { it.pkg }) { app ->
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(16.dp),
+                    modifier = Modifier.fillMaxWidth().clickable {
+                        if (multi) chosen = if (app.pkg in chosen) chosen - app.pkg else chosen + app.pkg
+                        else onDone(setOf(app.pkg))
+                    }.padding(horizontal = 24.dp, vertical = 10.dp),
+                ) {
+                    AppIcon(app.pkg)
+                    Text(app.label, style = MaterialTheme.typography.bodyLarge, modifier = Modifier.weight(1f))
+                    if (multi) Checkbox(checked = app.pkg in chosen, onCheckedChange = null)
+                }
+            }
+        }
+    }
+}

@@ -6,6 +6,7 @@ import android.app.NotificationChannel
 import android.app.NotificationManager
 import android.app.PendingIntent
 import android.content.BroadcastReceiver
+import android.content.ComponentName
 import android.content.Context
 import android.content.Intent
 import android.content.IntentFilter
@@ -18,10 +19,10 @@ import android.os.Handler
 import android.os.Looper
 import android.os.PowerManager
 import android.os.SystemClock
+import android.provider.Settings as SysSettings
+import android.service.quicksettings.TileService
 import android.util.Log
 import android.view.Surface
-import android.service.quicksettings.TileService
-import android.content.ComponentName
 import androidx.core.app.NotificationCompat
 import androidx.core.app.ServiceCompat
 import androidx.core.content.ContextCompat
@@ -30,9 +31,10 @@ import androidx.lifecycle.lifecycleScope
 import kotlinx.coroutines.launch
 
 /**
- * Runs while any feature is on. Every second it decides whether the screen should be kept on
- * and which way it should face, from: the manual switch (with timer), charging, the tilt of
- * the phone, and the last time the front camera saw your face.
+ * Runs while anything is on (and, by default, always, for the status notification).
+ * Every second it decides whether the screen should be kept on and which way it should face, from:
+ * the manual switch (with timer), charging, the app in front, the tilt and wobble of the phone,
+ * and the last time the front camera saw your face.
  */
 class AwakeService : LifecycleService() {
 
@@ -40,11 +42,17 @@ class AwakeService : LifecycleService() {
         private const val CHANNEL = "awake"
         private const val NOTIF_ID = 1
         private const val ACTION_OFF = "dev.awake.OFF"
+        private const val ACTION_KEEP = "dev.awake.KEEP"
+        private const val ACTION_ROTATE = "dev.awake.ROTATE"
         private const val TAG = "Awake"
         /** Below this the front camera can't make out a face, so don't bother opening it. */
         private const val DARK_LUX = 3f
+        /** Longest gap between Follow-face checks once the picture has been steady for a while. */
+        private const val MAX_ROTATION_LOOK_SEC = 30
+        /** Trust the last face direction this long without seeing the face again (e.g. a dark room). */
+        private const val HEAD_MEMORY_MS = 10 * 60_000L
 
-        /** Starts the service if a feature needs it; it stops itself when none does. */
+        /** Starts the service if something needs it; it stops itself when nothing does. */
         fun sync(context: Context) {
             if (SettingsStore.value.needsService) {
                 try {
@@ -61,6 +69,7 @@ class AwakeService : LifecycleService() {
     private lateinit var screen: ScreenController
     private lateinit var tilt: TiltWatcher
     private lateinit var face: FaceWatcher
+    private lateinit var apps: ForegroundApp
 
     private var settings = Settings()
     private var screenOn = true
@@ -72,15 +81,19 @@ class AwakeService : LifecycleService() {
     private var lastReasons: List<String>? = null
     private var eyesOpen: Boolean? = null
     private var headAngle: Int? = null
+    private var headSeenAt = 0L
+    /** Follow-face checks in a row that found the head pointing the same way. */
+    private var steadyLooks = 0
+    private var lastDownEdge: Int? = null
     private var fgTypes = -1
     private var cameraNote: String? = null
-    private var lastNotifText = ""
+    private var lastNotif: Triple<String, String, String>? = null
 
     private val receiver = object : BroadcastReceiver() {
         override fun onReceive(c: Context, i: Intent) {
             when (i.action) {
                 Intent.ACTION_SCREEN_OFF -> { screenOn = false; face.cancel() }
-                Intent.ACTION_SCREEN_ON, Intent.ACTION_USER_PRESENT -> screenOn = true
+                Intent.ACTION_SCREEN_ON, Intent.ACTION_USER_PRESENT -> { screenOn = true; lastLookAt = 0 }
                 Intent.ACTION_BATTERY_CHANGED -> charging = i.getIntExtra(BatteryManager.EXTRA_PLUGGED, 0) != 0
             }
             evaluate()
@@ -101,6 +114,7 @@ class AwakeService : LifecycleService() {
         screen = ScreenController(this)
         tilt = TiltWatcher(this)
         face = FaceWatcher(this, ::onFace).also { it.onError = { msg -> cameraNote = msg } }
+        apps = ForegroundApp(this)
         screenOn = getSystemService(PowerManager::class.java).isInteractive
         createChannel()
         goForeground()
@@ -127,11 +141,12 @@ class AwakeService : LifecycleService() {
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
         super.onStartCommand(intent, flags, startId)
-        if (intent?.action == ACTION_OFF) {
-            SettingsStore.update {
-                it.copy(keepOn = false, timerEndsAt = 0, whileCharging = false, tiltMode = false,
-                    faceMode = false, rotation = RotationMode.SYSTEM)
-            }
+        when (intent?.action) {
+            ACTION_OFF -> SettingsStore.update { it.allOff() }
+            ACTION_KEEP -> SettingsStore.setKeepOn(!SettingsStore.value.keepOn)
+            ACTION_ROTATE -> cycleRotation()
+        }
+        if (!SettingsStore.value.needsService) {
             stopSelf()
             return START_NOT_STICKY
         }
@@ -150,14 +165,30 @@ class AwakeService : LifecycleService() {
         super.onDestroy()
     }
 
+    /** Notification button: next rotation mode, for the app in front if it has a rule, else the default. */
+    private fun cycleRotation() {
+        val s = SettingsStore.value
+        val pkg = apps.current
+        val rule = if (s.appRulesOn && pkg != null) s.ruleFor(pkg) else null
+        val current = rule?.rotation ?: s.rotation
+        val next = RotationMode.entries[(current.ordinal + 1) % RotationMode.entries.size]
+        val preset = pkg?.let { p -> s.presets.firstOrNull { p in it.apps } }
+        when {
+            rule == null || pkg == null -> SettingsStore.update { it.copy(rotation = next) }
+            pkg in s.appRules -> SettingsStore.setRule(pkg, rule.copy(rotation = next))
+            preset != null -> SettingsStore.setPreset(preset.copy(rule = preset.rule.copy(rotation = next)))
+        }
+    }
+
     private val hasCameraPermission
         get() = ContextCompat.checkSelfPermission(this, Manifest.permission.CAMERA) == PackageManager.PERMISSION_GRANTED
 
     /** (Re)enters the foreground, including the camera type only when the camera is needed and allowed. */
     private fun goForeground() {
         val wantCamera = settings.needsCamera && hasCameraPermission
+        val n = buildNotification(lastNotif ?: Triple("Awake", "Starting…", ""))
         if (Build.VERSION.SDK_INT < 34) {
-            if (fgTypes == -1) startForeground(NOTIF_ID, buildNotification(""))
+            if (fgTypes == -1) startForeground(NOTIF_ID, n)
             fgTypes = 0
             return
         }
@@ -165,13 +196,12 @@ class AwakeService : LifecycleService() {
         if (wantCamera) types = types or ServiceInfo.FOREGROUND_SERVICE_TYPE_CAMERA
         if (types == fgTypes) return
         try {
-            ServiceCompat.startForeground(this, NOTIF_ID, buildNotification(lastNotifText), types)
+            ServiceCompat.startForeground(this, NOTIF_ID, n, types)
             fgTypes = types
             cameraNote = null
         } catch (e: Exception) {
             // Android 14+ only lets the camera be used from here if the app was open when it started.
-            ServiceCompat.startForeground(this, NOTIF_ID, buildNotification(lastNotifText),
-                ServiceInfo.FOREGROUND_SERVICE_TYPE_SPECIAL_USE)
+            ServiceCompat.startForeground(this, NOTIF_ID, n, ServiceInfo.FOREGROUND_SERVICE_TYPE_SPECIAL_USE)
             fgTypes = ServiceInfo.FOREGROUND_SERVICE_TYPE_SPECIAL_USE
             if (wantCamera) cameraNote = "Open the Awake app once to let it use the camera."
         }
@@ -185,7 +215,9 @@ class AwakeService : LifecycleService() {
         val now = SystemClock.elapsedRealtime()
         if (r.found) {
             eyesOpen = r.eyesOpen
+            steadyLooks = if (r.headAngle == headAngle) steadyLooks + 1 else 0
             headAngle = r.headAngle
+            headSeenAt = now
             if (r.eyesOpen || !settings.requireEyesOpen) lastFaceAt = now
             lastTooDarkAt = 0
         } else {
@@ -206,10 +238,18 @@ class AwakeService : LifecycleService() {
             return
         }
 
+        // The app in front, and its rule.
+        val rulesLive = s.rulesLive
+        val pkg = if (rulesLive && screenOn) apps.poll() else null
+        val rule = pkg?.let { s.ruleFor(it) }
+        val rotationMode = rule?.rotation ?: s.rotation
+        val appLabel = pkg?.let { apps.label(it) }
+
         // Sensors only while the screen is on.
         val watchMotion = s.tiltMode || s.heldMode || (s.faceMode && s.darkFallback)
-        // The light sensor rides along with the motion sensors; face mode wants it to skip pointless dark looks.
-        if (screenOn && (watchMotion || s.needsCamera)) tilt.start() else tilt.stop()
+        val useFace = s.faceMode || rotationMode == RotationMode.FACE
+        // The light sensor rides along with the motion sensors; face features want it to skip pointless dark looks.
+        if (screenOn && (watchMotion || useFace)) tilt.start() else tilt.stop()
         tilt.threshold = when (s.motionSensitivity) { 0 -> 0.03f; 2 -> 0.008f; else -> 0.015f }
 
         val t = tilt.tilt
@@ -227,6 +267,7 @@ class AwakeService : LifecycleService() {
 
         val others = buildList {
             if (s.keepOn) add(if (s.timerEndsAt > 0) "Timer" else "Always on")
+            if (rule?.keepOn == true) add(appLabel ?: "App rule")
             if (s.whileCharging && charging) add("Charging")
             if (s.tiltMode && tiltOk) add("Angle")
             if (s.heldMode && t != null && !resting) add("In hand")
@@ -240,28 +281,46 @@ class AwakeService : LifecycleService() {
         }
         val awake = reasons.isNotEmpty()
         if (reasons != lastReasons) {
-            Log.d(TAG, "awake=$awake reasons=$reasons tilt=$t resting=$resting lux=$lux dark=$dark motion=${tilt.motion}")
+            Log.d(TAG, "awake=$awake reasons=$reasons app=$pkg rotation=$rotationMode tilt=$t resting=$resting lux=$lux dark=$dark")
             lastReasons = reasons
+        }
+
+        // Turning the phone or rolling over: look again right away.
+        val edge = tilt.downEdge
+        if (edge != null && edge != lastDownEdge) {
+            if (lastDownEdge != null) { lastLookAt = 0; steadyLooks = 0 }
+            lastDownEdge = edge
         }
 
         // Look for a face when it matters: to decide on staying awake, or to set the rotation.
         // Not when the light sensor already says it's too dark to see anything.
-        val needLook = screenOn && cameraUsable && !luxDark &&
-            (s.rotation == RotationMode.FACE || (s.faceMode && others.isEmpty()))
-        if (needLook && !face.isLooking && now - lastLookAt >= s.faceIntervalSec * 1000L) {
+        val lookForAwake = s.faceMode && others.isEmpty()
+        val lookForRotation = rotationMode == RotationMode.FACE
+        val interval = when {
+            lookForAwake -> s.faceIntervalSec
+            // Picture steady: back off (5 s, 10 s, 20 s, 30 s) to save battery during long videos.
+            else -> minOf(MAX_ROTATION_LOOK_SEC, s.faceIntervalSec shl minOf(steadyLooks, 4))
+        }
+        if (screenOn && cameraUsable && !luxDark && (lookForAwake || lookForRotation) &&
+            !face.isLooking && now - lastLookAt >= interval * 1000L
+        ) {
             lastLookAt = now
             face.look()
         }
 
-        val orientation = when (s.rotation) {
+        // Follow face: the last direction seen, or gravity when the face hasn't been seen for a long time.
+        val head = headAngle?.takeIf { now - headSeenAt < HEAD_MEMORY_MS } ?: edge?.times(90)
+        val orientation = when (rotationMode) {
             RotationMode.SYSTEM -> ActivityInfo.SCREEN_ORIENTATION_UNSPECIFIED
+            RotationMode.AUTO -> ActivityInfo.SCREEN_ORIENTATION_FULL_SENSOR
             RotationMode.PORTRAIT -> ActivityInfo.SCREEN_ORIENTATION_PORTRAIT
-            RotationMode.FACE -> orientationForHead(headAngle, s.swapSides)
+            RotationMode.FACE -> orientationForHead(head, s.swapSides)
         }
         screen.apply(awake, orientation)
         // Also set the system rotation lock: the only thing large screens (the inner display) obey.
         screen.lockRotation(
             when (orientation) {
+                ActivityInfo.SCREEN_ORIENTATION_FULL_SENSOR -> ScreenController.AUTO_ROTATE
                 ActivityInfo.SCREEN_ORIENTATION_PORTRAIT -> Surface.ROTATION_0
                 ActivityInfo.SCREEN_ORIENTATION_LANDSCAPE -> Surface.ROTATION_90
                 ActivityInfo.SCREEN_ORIENTATION_REVERSE_PORTRAIT -> Surface.ROTATION_180
@@ -273,11 +332,12 @@ class AwakeService : LifecycleService() {
         val timerLeft = if (s.keepOn && s.timerEndsAt > 0)
             ((s.timerEndsAt - System.currentTimeMillis()) / 1000).toInt().coerceAtLeast(0) else null
         val note = when {
-            !screen.canOverlay && s.rotation != RotationMode.SYSTEM -> "Allow \"Display over other apps\" for rotation control."
+            !screen.canOverlay && rotationMode != RotationMode.SYSTEM -> "Allow \"Display over other apps\" for rotation control."
+            rulesLive && !apps.permitted -> "Allow \"Usage access\" in Settings so app rules know which app is open."
             s.needsCamera && !hasCameraPermission -> "Camera permission is needed for face features."
             else -> cameraNote
         }
-        StatusStore.flow.value = Status(
+        val status = Status(
             running = true,
             awake = awake,
             reasons = reasons,
@@ -285,20 +345,21 @@ class AwakeService : LifecycleService() {
             holdState = if (watchMotion && t != null) (if (resting) "Resting on a surface" else "In your hand") else null,
             motion = tilt.motion,
             lux = lux,
-            dark = s.faceMode && dark,
+            dark = useFace && dark,
             cameraBrightness = lastBrightness,
             faceSecondsAgo = if (lastFaceAt > 0) ((now - lastFaceAt) / 1000).toInt() else null,
             eyesOpen = eyesOpen,
             headAngle = headAngle,
             orientationLabel = orientationLabel(orientation),
+            rotationMode = rotationMode,
+            foregroundApp = pkg,
+            foregroundLabel = appLabel,
+            appRuleActive = rule != null,
             timerLeftSec = timerLeft,
             note = note,
         )
-        updateNotification(
-            if (awake) "Keeping screen on: ${reasons.joinToString()}" +
-                (timerLeft?.let { " (${it / 60}:${"%02d".format(it % 60)} left)" } ?: "")
-            else "Screen will sleep normally"
-        )
+        StatusStore.flow.value = status
+        updateNotification(status, s, faceKnown = head != null && headAngle != null && now - headSeenAt < HEAD_MEMORY_MS)
     }
 
     private fun orientationForHead(angle: Int?, swap: Boolean): Int = when (angle) {
@@ -313,38 +374,94 @@ class AwakeService : LifecycleService() {
         ActivityInfo.SCREEN_ORIENTATION_LANDSCAPE -> "Landscape"
         ActivityInfo.SCREEN_ORIENTATION_REVERSE_LANDSCAPE -> "Landscape (flipped)"
         ActivityInfo.SCREEN_ORIENTATION_REVERSE_PORTRAIT -> "Upside down"
+        ActivityInfo.SCREEN_ORIENTATION_FULL_SENSOR -> "Auto-rotate"
         else -> "System"
     }
+
+    // ----- Status notification -----
 
     private fun createChannel() {
         val nm = getSystemService(NotificationManager::class.java)
         nm.createNotificationChannel(
             NotificationChannel(CHANNEL, "Awake status", NotificationManager.IMPORTANCE_LOW).apply {
                 setShowBadge(false)
+                description = "What is keeping the screen on, and quick controls"
             }
         )
     }
 
-    private fun buildNotification(text: String): Notification {
+    private fun screenTimeoutText(): String {
+        val ms = SysSettings.System.getInt(contentResolver, SysSettings.System.SCREEN_OFF_TIMEOUT, 30_000)
+        return if (ms >= 60_000) "${ms / 60_000} min" else "${ms / 1000} s"
+    }
+
+    private fun updateNotification(st: Status, s: Settings, faceKnown: Boolean) {
+        val title = when {
+            st.awake -> "Screen staying on"
+            else -> "Screen sleeps normally"
+        }
+        val short = if (st.awake) st.reasons.joinToString(" · ") else "Sleeps after ${screenTimeoutText()} without a touch"
+        val lines = buildList {
+            add(if (st.awake) "Kept on by: ${st.reasons.joinToString(", ")}" else "Nothing is keeping it on (sleeps after ${screenTimeoutText()})")
+            st.timerLeftSec?.let { add("Timer: %d:%02d left".format(it / 60, it % 60)) }
+            if (st.foregroundLabel != null) {
+                val pkg = st.foregroundApp!!
+                val rule = s.ruleFor(pkg)
+                add(
+                    "App: ${st.foregroundLabel}" + if (rule == null) " (no rule)" else " (${s.ruleSource(pkg)}: " +
+                        listOfNotNull(rule.rotation?.label, "keep on".takeIf { rule.keepOn }).joinToString(", ").ifEmpty { "default" } + ")"
+                )
+            }
+            add(
+                "Rotation: " + when (st.rotationMode) {
+                    RotationMode.SYSTEM -> "not controlled"
+                    RotationMode.AUTO -> "auto-rotate"
+                    RotationMode.PORTRAIT -> "locked portrait"
+                    RotationMode.FACE -> "${st.orientationLabel}, " +
+                        if (faceKnown) "following your face" else "following gravity until it sees you"
+                } + if (st.appRuleActive && st.rotationMode != RotationMode.SYSTEM) " (app rule)" else ""
+            )
+            if (s.faceMode || st.rotationMode == RotationMode.FACE) {
+                add(
+                    "Face: " + when {
+                        st.dark -> "too dark to see" + (st.lux?.let { " (%.0f lux)".format(it) } ?: "")
+                        st.faceSecondsAgo == null -> "not seen yet"
+                        st.faceSecondsAgo < 2 -> "seen just now" + (if (st.eyesOpen == false) ", eyes closed" else "")
+                        else -> "seen ${st.faceSecondsAgo} s ago"
+                    }
+                )
+            }
+            if (st.tiltDeg != null && st.holdState != null) add("Phone: ${st.tiltDeg}°, ${st.holdState.lowercase()}")
+            st.note?.let { add(it) }
+        }
+        val n = Triple(title, short, lines.joinToString("\n"))
+        if (n == lastNotif) return
+        lastNotif = n
+        getSystemService(NotificationManager::class.java).notify(NOTIF_ID, buildNotification(n))
+    }
+
+    private fun buildNotification(n: Triple<String, String, String>): Notification {
+        val s = SettingsStore.value
+        fun action(a: String, code: Int) = PendingIntent.getService(this, code,
+            Intent(this, AwakeService::class.java).setAction(a), PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT)
         val open = PendingIntent.getActivity(this, 0, Intent(this, MainActivity::class.java),
             PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT)
-        val off = PendingIntent.getService(this, 1, Intent(this, AwakeService::class.java).setAction(ACTION_OFF),
-            PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT)
+        val rotation = StatusStore.flow.value.rotationMode
+        val nextRotation = RotationMode.entries[(rotation.ordinal + 1) % RotationMode.entries.size]
         return NotificationCompat.Builder(this, CHANNEL)
             .setSmallIcon(R.drawable.ic_awake)
-            .setContentTitle("Awake")
-            .setContentText(text.ifEmpty { "Running" })
+            .setContentTitle(n.first)
+            .setContentText(n.second)
+            .setStyle(NotificationCompat.BigTextStyle().bigText(n.third.ifEmpty { n.second }))
             .setContentIntent(open)
-            .addAction(0, "Turn all off", off)
+            .addAction(0, if (s.keepOn) "Stop keeping on" else "Keep on", action(ACTION_KEEP, 1))
+            .addAction(0, "Rotate: ${nextRotation.label}", action(ACTION_ROTATE, 2))
+            .addAction(0, "All off", action(ACTION_OFF, 3))
             .setOngoing(true)
             .setOnlyAlertOnce(true)
             .setSilent(true)
+            .setShowWhen(false)
+            .setForegroundServiceBehavior(NotificationCompat.FOREGROUND_SERVICE_IMMEDIATE)
             .build()
-    }
-
-    private fun updateNotification(text: String) {
-        if (text == lastNotifText) return
-        lastNotifText = text
-        getSystemService(NotificationManager::class.java).notify(NOTIF_ID, buildNotification(text))
     }
 }

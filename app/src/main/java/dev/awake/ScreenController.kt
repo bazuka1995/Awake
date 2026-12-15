@@ -65,7 +65,12 @@ class ScreenController(private val context: Context) {
 
     val canWriteSettings get() = SysSettings.System.canWrite(context)
 
-    /** [rotation] is a Surface.ROTATION_* value, or null to give rotation back to the user. */
+    companion object {
+        /** Pass to [lockRotation] to turn Android's auto-rotate on. */
+        const val AUTO_ROTATE = -1
+    }
+
+    /** [rotation] is a Surface.ROTATION_* value, [AUTO_ROTATE], or null to give rotation back to the user. */
     fun lockRotation(rotation: Int?) {
         if (!canWriteSettings) return
         val cr = context.contentResolver
@@ -84,9 +89,11 @@ class ScreenController(private val context: Context) {
                     .putInt("user", SysSettings.System.getInt(cr, SysSettings.System.USER_ROTATION, 0))
                     .apply()
             }
-            if (SysSettings.System.getInt(cr, SysSettings.System.ACCELEROMETER_ROTATION, 1) != 0) {
-                SysSettings.System.putInt(cr, SysSettings.System.ACCELEROMETER_ROTATION, 0)
+            val wantAccel = if (rotation == AUTO_ROTATE) 1 else 0
+            if (SysSettings.System.getInt(cr, SysSettings.System.ACCELEROMETER_ROTATION, 1) != wantAccel) {
+                SysSettings.System.putInt(cr, SysSettings.System.ACCELEROMETER_ROTATION, wantAccel)
             }
+            if (rotation == AUTO_ROTATE) return
             if (SysSettings.System.getInt(cr, SysSettings.System.USER_ROTATION, -1) != rotation) {
                 SysSettings.System.putInt(cr, SysSettings.System.USER_ROTATION, rotation)
             }

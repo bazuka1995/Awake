@@ -107,8 +107,17 @@ class TiltWatcher(context: Context) : SensorEventListener {
         val (x, y, z) = smooth
         val g = sqrt(x * x + y * y + z * z)
         if (g < 1f) return
-        tilt = Math.toDegrees(acos((z / g).coerceIn(-1f, 1f).toDouble())).toInt()
+        val deg = Math.toDegrees(acos((z / g).coerceIn(-1f, 1f).toDouble())).toInt()
+        tilt = deg
+        // Which edge points down, when the phone is upright enough for that to mean anything.
+        if (deg in 35..145) {
+            val a = Math.toDegrees(kotlin.math.atan2(x.toDouble(), y.toDouble())).let { if (it < 0) it + 360 else it }
+            downEdge = (((a + 45) % 360) / 90).toInt()
+        }
     }
+
+    /** 0 = bottom edge down (upright portrait), 1, 2, 3 = the other edges; changes when you turn the phone or roll over. */
+    @Volatile var downEdge: Int? = null; private set
 
     override fun onAccuracyChanged(sensor: Sensor?, accuracy: Int) = Unit
 }
