@@ -37,7 +37,7 @@ class ScreenController(private val context: Context) {
             if (v == null) {
                 p.flags = flags
                 p.screenOrientation = orientation
-                val nv = View(context)
+                val nv = newView()
                 runCatching { wm.addView(nv, p) }.onSuccess { view = nv; params = p }
             } else if (p.flags != flags || p.screenOrientation != orientation) {
                 p.flags = flags
@@ -51,6 +51,7 @@ class ScreenController(private val context: Context) {
     }
 
     fun release() {
+        setDim(false)
         removeOverlay()
         releaseWakeLock()
         lockRotation(null)
@@ -102,9 +103,51 @@ class ScreenController(private val context: Context) {
         }
     }
 
+    // Touchable only at its single pixel, but told about every touch elsewhere (ACTION_OUTSIDE),
+    // without taking them: how Awake knows you touched the screen, e.g. to cancel a dim warning.
     private val baseFlags = WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE or
-        WindowManager.LayoutParams.FLAG_NOT_TOUCHABLE or
-        WindowManager.LayoutParams.FLAG_NOT_TOUCH_MODAL
+        WindowManager.LayoutParams.FLAG_NOT_TOUCH_MODAL or
+        WindowManager.LayoutParams.FLAG_WATCH_OUTSIDE_TOUCH
+
+    /** Called on any touch on the screen while the keep-on window is up. */
+    var onTouch: (() -> Unit)? = null
+
+    @SuppressLint("ClickableViewAccessibility")
+    private fun newView() = View(context).apply {
+        setOnTouchListener { _, e ->
+            if (e.actionMasked == android.view.MotionEvent.ACTION_OUTSIDE || e.actionMasked == android.view.MotionEvent.ACTION_DOWN) {
+                onTouch?.invoke()
+            }
+            false
+        }
+    }
+
+    // ----- Dim warning -----
+
+    private var dimView: View? = null
+
+    /** A see-through dark layer over everything, before the screen is allowed to sleep. Touches pass through. */
+    fun setDim(on: Boolean) {
+        if (!canOverlay) return
+        if (on && dimView == null) {
+            val p = WindowManager.LayoutParams(
+                WindowManager.LayoutParams.MATCH_PARENT, WindowManager.LayoutParams.MATCH_PARENT,
+                WindowManager.LayoutParams.TYPE_APPLICATION_OVERLAY,
+                WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE or WindowManager.LayoutParams.FLAG_NOT_TOUCHABLE or
+                    WindowManager.LayoutParams.FLAG_LAYOUT_IN_SCREEN or WindowManager.LayoutParams.FLAG_LAYOUT_NO_LIMITS,
+                PixelFormat.TRANSLUCENT,
+            ).apply {
+                // Below Android's 0.8 limit, so touches still reach the app underneath.
+                alpha = 0.6f
+                layoutInDisplayCutoutMode = WindowManager.LayoutParams.LAYOUT_IN_DISPLAY_CUTOUT_MODE_ALWAYS
+            }
+            val v = View(context).apply { setBackgroundColor(android.graphics.Color.BLACK) }
+            runCatching { wm.addView(v, p) }.onSuccess { dimView = v }
+        } else if (!on) {
+            dimView?.let { runCatching { wm.removeView(it) } }
+            dimView = null
+        }
+    }
 
     private fun newParams() = WindowManager.LayoutParams(
         1, 1,
@@ -113,7 +156,7 @@ class ScreenController(private val context: Context) {
         PixelFormat.TRANSLUCENT,
     ).apply {
         gravity = Gravity.TOP or Gravity.START
-        // Fully transparent so Android 12+ lets touches pass straight through.
+        // Fully transparent so Android 12+ doesn't treat it as covering anything.
         alpha = 0f
     }
 

@@ -76,12 +76,49 @@ data class Settings(
     val notifDetails: Boolean = true,
     val notifButtons: Boolean = true,
     val notifOnLockScreen: Boolean = true,
+
+    /** Dim the screen for a few seconds before letting it sleep; a touch or a look cancels. */
+    val warnBeforeSleep: Boolean = true,
+    val warnSec: Int = 5,
+    /** From the setup wizard: wobble above this counts as "in a hand". 0 = use [motionSensitivity]. */
+    val customMotionThreshold: Float = 0f,
+
+    /** Falling asleep: eyes closed this long while something plays = pause it and let the screen sleep. */
+    val asleepMode: Boolean = false,
+    val asleepSec: Int = 60,
+
+    /** Inner (unfolded) screen: its own rotation (null = same as folded) and an optional keep-on. */
+    val unfoldedRotation: RotationMode? = null,
+    val unfoldedKeepOn: Boolean = false,
+
+    /** Battery guard: no camera checks below [minBattery]% or when the phone is hot. */
+    val batteryGuard: Boolean = false,
+    val minBattery: Int = 20,
+
+    val schedules: List<Schedule> = emptyList(),
+    /** Master switch for schedules ("All off" turns it off). */
+    val schedulesOn: Boolean = true,
+    /** Last known location, for sunrise and sunset. */
+    val lat: Double? = null,
+    val lon: Double? = null,
 ) {
     private val anyRules get() = appRules.isNotEmpty() || presets.any { it.apps.isNotEmpty() }
-    val needsService get() = keepOn || whileCharging || tiltMode || heldMode || faceMode ||
-        rotation != RotationMode.SYSTEM || (appRulesOn && anyRules) || statusNotification
-    val needsCamera get() = faceMode || rotation == RotationMode.FACE ||
-        (appRulesOn && (appRules.values + presets.map { it.rule }).any { it.rotation == RotationMode.FACE })
+    val needsService get() = keepOn || whileCharging || tiltMode || heldMode || faceMode || asleepMode ||
+        rotation != RotationMode.SYSTEM || (appRulesOn && anyRules) || statusNotification ||
+        unfoldedKeepOn || unfoldedRotation != null || (schedulesOn && schedules.any { it.enabled })
+    val needsCamera get() = faceMode || asleepMode || rotation == RotationMode.FACE || unfoldedRotation == RotationMode.FACE ||
+        (appRulesOn && (appRules.values + presets.map { it.rule }).any { it.rotation == RotationMode.FACE }) ||
+        (schedulesOn && schedules.any { it.enabled && it.changes.usesCamera })
+
+    /** These settings with a schedule's changes applied on top. */
+    fun with(o: Overrides) = copy(
+        keepOn = o.keepOn ?: keepOn, faceMode = o.faceMode ?: faceMode, asleepMode = o.asleepMode ?: asleepMode,
+        heldMode = o.heldMode ?: heldMode, tiltMode = o.tiltMode ?: tiltMode, rotation = o.rotation ?: rotation,
+    )
+
+    /** Wobble threshold in use. */
+    val motionThreshold get() = if (customMotionThreshold > 0f) customMotionThreshold
+        else when (motionSensitivity) { 0 -> 0.03f; 2 -> 0.008f; else -> 0.015f }
     val rulesLive get() = appRulesOn && anyRules
 
     /** The rule for an app: its own, else its preset's. */
@@ -93,7 +130,8 @@ data class Settings(
 
     /** Everything off (rules and settings kept for next time). */
     fun allOff() = copy(keepOn = false, timerEndsAt = 0, whileCharging = false, tiltMode = false, heldMode = false,
-        faceMode = false, rotation = RotationMode.SYSTEM, appRulesOn = false)
+        faceMode = false, rotation = RotationMode.SYSTEM, appRulesOn = false, asleepMode = false,
+        unfoldedKeepOn = false, unfoldedRotation = null, schedulesOn = false)
 }
 
 object SettingsStore {
@@ -135,6 +173,19 @@ object SettingsStore {
             notifDetails = sp.getBoolean("notifDetails", d.notifDetails),
             notifButtons = sp.getBoolean("notifButtons", d.notifButtons),
             notifOnLockScreen = sp.getBoolean("notifOnLockScreen", d.notifOnLockScreen),
+            warnBeforeSleep = sp.getBoolean("warnBeforeSleep", d.warnBeforeSleep),
+            warnSec = sp.getInt("warnSec", d.warnSec),
+            customMotionThreshold = sp.getFloat("customMotionThreshold", d.customMotionThreshold),
+            asleepMode = sp.getBoolean("asleepMode", d.asleepMode),
+            asleepSec = sp.getInt("asleepSec", d.asleepSec),
+            unfoldedRotation = rotationOf(sp.getString("unfoldedRotation", null)),
+            unfoldedKeepOn = sp.getBoolean("unfoldedKeepOn", d.unfoldedKeepOn),
+            batteryGuard = sp.getBoolean("batteryGuard", d.batteryGuard),
+            minBattery = sp.getInt("minBattery", d.minBattery),
+            schedules = ScheduleJson.decode(sp.getString("schedules", null)),
+            schedulesOn = sp.getBoolean("schedulesOn", d.schedulesOn),
+            lat = sp.getString("lat", null)?.toDoubleOrNull(),
+            lon = sp.getString("lon", null)?.toDoubleOrNull(),
         )
     }
 
@@ -170,6 +221,19 @@ object SettingsStore {
             .putBoolean("notifDetails", s.notifDetails)
             .putBoolean("notifButtons", s.notifButtons)
             .putBoolean("notifOnLockScreen", s.notifOnLockScreen)
+            .putBoolean("warnBeforeSleep", s.warnBeforeSleep)
+            .putInt("warnSec", s.warnSec)
+            .putFloat("customMotionThreshold", s.customMotionThreshold)
+            .putBoolean("asleepMode", s.asleepMode)
+            .putInt("asleepSec", s.asleepSec)
+            .putString("unfoldedRotation", s.unfoldedRotation?.name)
+            .putBoolean("unfoldedKeepOn", s.unfoldedKeepOn)
+            .putBoolean("batteryGuard", s.batteryGuard)
+            .putInt("minBattery", s.minBattery)
+            .putString("schedules", ScheduleJson.encode(s.schedules))
+            .putBoolean("schedulesOn", s.schedulesOn)
+            .putString("lat", s.lat?.toString())
+            .putString("lon", s.lon?.toString())
             .apply()
         state.value = s
     }
@@ -286,6 +350,17 @@ data class Status(
     val appRuleActive: Boolean = false,
     val timerLeftSec: Int? = null,
     val note: String? = null,
+    /** Dimmed, about to let the screen sleep; seconds left. */
+    val warningSec: Int? = null,
+    /** Falling asleep: what it's seeing ("eyes closed 40 s, pausing at 60 s"). */
+    val asleepText: String? = null,
+    val unfolded: Boolean = false,
+    val activeSchedules: List<String> = emptyList(),
+    /** Why camera checks are paused by the battery guard, or null. */
+    val batteryGuardReason: String? = null,
+    val battery: Int? = null,
+    val cameraLooksToday: Int = 0,
+    val cameraSecondsToday: Int = 0,
 )
 
 object StatusStore {
@@ -296,5 +371,6 @@ class AwakeApp : android.app.Application() {
     override fun onCreate() {
         super.onCreate()
         SettingsStore.init(this)
+        EventLog.init(this)
     }
 }

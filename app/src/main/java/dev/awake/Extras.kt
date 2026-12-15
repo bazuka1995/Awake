@@ -1,0 +1,205 @@
+package dev.awake
+
+import android.content.Context
+import kotlinx.coroutines.flow.MutableStateFlow
+import org.json.JSONArray
+import org.json.JSONObject
+import java.util.Calendar
+import java.util.TimeZone
+import kotlin.math.PI
+import kotlin.math.acos
+import kotlin.math.asin
+import kotlin.math.atan
+import kotlin.math.cos
+import kotlin.math.floor
+import kotlin.math.sin
+import kotlin.math.tan
+
+// ===================== Schedules =====================
+
+enum class TriggerKind(val label: String) {
+    TIME("Time"), SUNRISE("Sunrise"), SUNSET("Sunset"),
+    /** End only: when the falling-asleep check decides you've fallen asleep. */
+    ASLEEP("Fell asleep"),
+}
+
+/** [minutes]: minutes after midnight for TIME, an offset (+/-) for sunrise and sunset. */
+data class Trigger(val kind: TriggerKind, val minutes: Int = 0)
+
+/** What a schedule changes while it's active; null = leave as set. */
+data class Overrides(
+    val keepOn: Boolean? = null,
+    val faceMode: Boolean? = null,
+    val asleepMode: Boolean? = null,
+    val heldMode: Boolean? = null,
+    val tiltMode: Boolean? = null,
+    val rotation: RotationMode? = null,
+) {
+    val usesCamera get() = faceMode == true || asleepMode == true || rotation == RotationMode.FACE
+}
+
+data class Schedule(
+    val id: String,
+    val name: String,
+    val enabled: Boolean = true,
+    val start: Trigger = Trigger(TriggerKind.SUNSET),
+    val end: Trigger = Trigger(TriggerKind.ASLEEP),
+    /** Calendar.SUNDAY..SATURDAY (1..7) the schedule may start on. */
+    val days: Set<Int> = (1..7).toSet(),
+    val changes: Overrides = Overrides(),
+)
+
+object ScheduleJson {
+    private fun trig(t: Trigger) = JSONObject().put("k", t.kind.name).put("m", t.minutes)
+    private fun trigOf(o: JSONObject) = Trigger(
+        TriggerKind.entries.firstOrNull { it.name == o.optString("k") } ?: TriggerKind.TIME, o.optInt("m"))
+
+    private fun JSONObject.bool(k: String): Boolean? = if (has(k) && !isNull(k)) getBoolean(k) else null
+
+    fun encode(list: List<Schedule>) = JSONArray().apply {
+        list.forEach { s ->
+            val c = s.changes
+            put(JSONObject().put("id", s.id).put("name", s.name).put("on", s.enabled)
+                .put("start", trig(s.start)).put("end", trig(s.end)).put("days", JSONArray(s.days.toList()))
+                .put("c", JSONObject().put("keepOn", c.keepOn ?: JSONObject.NULL).put("face", c.faceMode ?: JSONObject.NULL)
+                    .put("asleep", c.asleepMode ?: JSONObject.NULL).put("held", c.heldMode ?: JSONObject.NULL)
+                    .put("tilt", c.tiltMode ?: JSONObject.NULL).put("rot", c.rotation?.name ?: JSONObject.NULL)))
+        }
+    }.toString()
+
+    fun decode(json: String?): List<Schedule> = runCatching {
+        val a = JSONArray(json ?: return emptyList())
+        (0 until a.length()).map { i ->
+            val o = a.getJSONObject(i)
+            val c = o.getJSONObject("c")
+            val d = o.getJSONArray("days")
+            Schedule(
+                o.getString("id"), o.getString("name"), o.optBoolean("on", true),
+                trigOf(o.getJSONObject("start")), trigOf(o.getJSONObject("end")),
+                (0 until d.length()).map { d.getInt(it) }.toSet(),
+                Overrides(c.bool("keepOn"), c.bool("face"), c.bool("asleep"), c.bool("held"), c.bool("tilt"),
+                    if (c.isNull("rot")) null else RotationMode.entries.firstOrNull { it.name == c.getString("rot") }),
+            )
+        }
+    }.getOrDefault(emptyList())
+}
+
+/** Works out which schedules are active right now. */
+object Scheduler {
+    /** Minutes after midnight of a trigger on the given day, or null for "fell asleep". */
+    fun minutesOf(t: Trigger, day: Calendar, lat: Double?, lon: Double?): Int? = when (t.kind) {
+        TriggerKind.TIME -> t.minutes
+        TriggerKind.SUNRISE -> (Sun.times(day, lat, lon).first + t.minutes).mod(1440)
+        TriggerKind.SUNSET -> (Sun.times(day, lat, lon).second + t.minutes).mod(1440)
+        TriggerKind.ASLEEP -> null
+    }
+
+    /**
+     * Active if it started (today, or yesterday when it runs past midnight) and hasn't ended yet.
+     * "Fell asleep" ends it at the first sleep detected after it started, or after 16 hours at most.
+     */
+    fun isActive(s: Schedule, nowMs: Long, lat: Double?, lon: Double?, lastAsleepAt: Long): Boolean {
+        if (!s.enabled) return false
+        for (daysBack in 0..1) {
+            val day = Calendar.getInstance().apply { timeInMillis = nowMs; add(Calendar.DAY_OF_YEAR, -daysBack) }
+            if (day.get(Calendar.DAY_OF_WEEK) !in s.days) continue
+            val startMin = minutesOf(s.start, day, lat, lon) ?: continue
+            val startMs = day.atMinute(startMin)
+            if (startMs > nowMs) continue
+            val endMs = when (s.end.kind) {
+                TriggerKind.ASLEEP -> if (lastAsleepAt >= startMs) lastAsleepAt else startMs + 16 * 3_600_000L
+                else -> {
+                    val endMin = minutesOf(s.end, day, lat, lon)!!
+                    day.atMinute(endMin).let { if (it <= startMs) it + 86_400_000L else it }
+                }
+            }
+            if (nowMs < endMs) return true
+        }
+        return false
+    }
+
+    private fun Calendar.atMinute(m: Int): Long = (clone() as Calendar).apply {
+        set(Calendar.HOUR_OF_DAY, m / 60); set(Calendar.MINUTE, m % 60); set(Calendar.SECOND, 0); set(Calendar.MILLISECOND, 0)
+    }.timeInMillis
+
+    fun describe(t: Trigger): String = when (t.kind) {
+        TriggerKind.TIME -> "%d:%02d".format(t.minutes / 60, t.minutes % 60)
+        TriggerKind.SUNRISE, TriggerKind.SUNSET -> t.kind.label + when {
+            t.minutes > 0 -> " + ${t.minutes} min"
+            t.minutes < 0 -> " − ${-t.minutes} min"
+            else -> ""
+        }
+        TriggerKind.ASLEEP -> "you fall asleep"
+    }
+}
+
+/** Sunrise and sunset (NOAA's simple algorithm), in local minutes after midnight. */
+object Sun {
+    fun times(day: Calendar, lat: Double?, lon: Double?): Pair<Int, Int> {
+        if (lat == null || lon == null) return 6 * 60 to 18 * 60 // no location yet: a reasonable guess
+        val n = day.get(Calendar.DAY_OF_YEAR)
+        val tzHours = TimeZone.getDefault().getOffset(day.timeInMillis) / 3_600_000.0
+        fun calc(rising: Boolean): Int {
+            val lngHour = lon / 15
+            val t = n + ((if (rising) 6 else 18) - lngHour) / 24
+            val m = 0.9856 * t - 3.289
+            var l = m + 1.916 * sin(m.rad) + 0.020 * sin(2 * m.rad) + 282.634
+            l = l.mod(360.0)
+            var ra = atan(0.91764 * tan(l.rad)).deg.mod(360.0)
+            ra += floor(l / 90) * 90 - floor(ra / 90) * 90
+            ra /= 15
+            val sinDec = 0.39782 * sin(l.rad)
+            val cosDec = cos(asin(sinDec))
+            val cosH = (cos(90.833.rad) - sinDec * sin(lat.rad)) / (cosDec * cos(lat.rad))
+            if (cosH > 1 || cosH < -1) return if (rising) 6 * 60 else 18 * 60 // polar day/night
+            var h = if (rising) 360 - acos(cosH).deg else acos(cosH).deg
+            h /= 15
+            val localT = h + ra - 0.06571 * t - 6.622
+            val ut = (localT - lngHour).mod(24.0)
+            return (((ut + tzHours).mod(24.0)) * 60).toInt()
+        }
+        return calc(true) to calc(false)
+    }
+
+    private val Double.rad get() = this * PI / 180
+    private val Double.deg get() = this * 180 / PI
+}
+
+// ===================== History log =====================
+
+enum class LogKind { ON, OFF, WARN, ROTATE, APP, SLEEP, SCHEDULE, INFO }
+
+data class LogEntry(val at: Long, val kind: LogKind, val text: String)
+
+/** "Why did my screen turn off?": the last few hundred decisions, kept across restarts. */
+object EventLog {
+    private const val MAX = 300
+    val entries = MutableStateFlow<List<LogEntry>>(emptyList())
+    private var context: Context? = null
+
+    fun init(c: Context) {
+        if (context != null) return
+        context = c.applicationContext
+        val json = c.getSharedPreferences("awake_log", Context.MODE_PRIVATE).getString("log", null)
+        entries.value = runCatching {
+            val a = JSONArray(json ?: "[]")
+            (0 until a.length()).map {
+                val o = a.getJSONObject(it)
+                LogEntry(o.getLong("t"), LogKind.valueOf(o.getString("k")), o.getString("x"))
+            }
+        }.getOrDefault(emptyList())
+    }
+
+    fun add(kind: LogKind, text: String) {
+        val list = (listOf(LogEntry(System.currentTimeMillis(), kind, text)) + entries.value).take(MAX)
+        entries.value = list
+        val a = JSONArray()
+        list.forEach { a.put(JSONObject().put("t", it.at).put("k", it.kind.name).put("x", it.text)) }
+        context?.getSharedPreferences("awake_log", Context.MODE_PRIVATE)?.edit()?.putString("log", a.toString())?.apply()
+    }
+
+    fun clear() {
+        entries.value = emptyList()
+        context?.getSharedPreferences("awake_log", Context.MODE_PRIVATE)?.edit()?.clear()?.apply()
+    }
+}
