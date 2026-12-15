@@ -21,6 +21,8 @@ class TiltWatcher(context: Context) : SensorEventListener {
     companion object {
         /** Twisting faster than this (rad/s) is turning the phone, not just holding it. */
         const val TURN_RAD_S = 0.8f
+        /** Share of a second's readings above the threshold that counts as held (a hand: most; a desk bump: a few). */
+        const val HELD_SHARE = 0.3f
     }
 
     private val sm = context.getSystemService(SensorManager::class.java)
@@ -106,9 +108,21 @@ class TiltWatcher(context: Context) : SensorEventListener {
         }
     }
 
+    // A hand trembles all the time; a desk only jolts now and then (typing, a bump, a fan). So "moving" means a good
+    // share of the readings in a second are above the threshold, not a single spike.
+    private var bucketStart = 0L
+    private var bucketAbove = 0
+    private var bucketTotal = 0
+
     private fun noteMotion(m: Float) {
         motion = motion * 0.8f + m * 0.2f
-        if (m > threshold) lastMotionAt = SystemClock.elapsedRealtime()
+        val now = SystemClock.elapsedRealtime()
+        if (m > threshold) bucketAbove++
+        bucketTotal++
+        if (now - bucketStart >= 1_000) {
+            if (bucketTotal > 0 && bucketAbove >= bucketTotal * HELD_SHARE) lastMotionAt = now
+            bucketStart = now; bucketAbove = 0; bucketTotal = 0
+        }
     }
 
     private fun updateTilt(v: FloatArray, alpha: Float) {

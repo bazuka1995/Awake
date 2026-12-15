@@ -173,7 +173,7 @@ data class LogEntry(val at: Long, val kind: LogKind, val text: String)
 
 /** "Why did my screen turn off?": the last few hundred decisions, kept across restarts. */
 object EventLog {
-    private const val MAX = 300
+    private const val MAX = 1000 // about a day of normal use
     val entries = MutableStateFlow<List<LogEntry>>(emptyList())
     private var context: Context? = null
 
