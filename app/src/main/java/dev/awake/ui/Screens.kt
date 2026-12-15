@@ -342,6 +342,21 @@ fun EyesScreen(s: Settings, status: Status, perms: Perms) = Page("Eye presence",
                 style = MaterialTheme.typography.titleLarge)
         }
     }
+    SettingsGroup("Keep on for", listOf {
+        Column(Modifier.padding(16.dp)) {
+            ChoiceGroup(TimerChoices, s.timerMinutes, { m ->
+                SettingsStore.update {
+                    it.copy(timerMinutes = m,
+                        timerEndsAt = if (it.keepOn && m > 0) System.currentTimeMillis() + m * 60_000L else 0)
+                }
+            })
+            Text(
+                "When the time is up the screen goes back to sleeping normally. The Quick Settings tile uses this too.",
+                style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant,
+                modifier = Modifier.padding(top = 10.dp, start = 4.dp),
+            )
+        }
+    })
     SettingsGroup("Looking at the screen", buildList {
         add {
             SwitchRow("Keep on while I'm looking", "Checks the front camera every few seconds for your face",
@@ -391,21 +406,6 @@ fun EyesScreen(s: Settings, status: Status, perms: Perms) = Page("Eye presence",
     )
     WarnGroup(s)
     AsleepGroup(s, perms)
-    SettingsGroup("Keep on for", listOf {
-        Column(Modifier.padding(16.dp)) {
-            ChoiceGroup(TimerChoices, s.timerMinutes, { m ->
-                SettingsStore.update {
-                    it.copy(timerMinutes = m,
-                        timerEndsAt = if (it.keepOn && m > 0) System.currentTimeMillis() + m * 60_000L else 0)
-                }
-            })
-            Text(
-                "When the time is up the screen goes back to sleeping normally. The Quick Settings tile uses this too.",
-                style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant,
-                modifier = Modifier.padding(top = 10.dp, start = 4.dp),
-            )
-        }
-    })
     SettingsGroup("Automatic", listOf {
         SwitchRow("While charging", "Keep the screen on whenever the phone is plugged in",
             s.whileCharging, { v -> SettingsStore.update { it.copy(whileCharging = v) } }, Icons.Rounded.BatteryChargingFull)

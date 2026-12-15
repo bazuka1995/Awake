@@ -290,6 +290,12 @@ object SettingsStore {
         )
     }
 
+    /** Caffeinate timer: [minutes] from now (0 = no limit), starting Caffeinate if it's off. */
+    fun setTimer(minutes: Int) = update {
+        it.copy(keepOn = true, timerMinutes = minutes,
+            timerEndsAt = if (minutes > 0) System.currentTimeMillis() + minutes * 60_000L else 0)
+    }
+
     fun setRule(pkg: String, rule: AppRule?) = update {
         it.copy(appRules = if (rule == null) it.appRules - pkg else it.appRules + (pkg to rule))
     }

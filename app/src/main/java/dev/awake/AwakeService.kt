@@ -48,6 +48,8 @@ class AwakeService : LifecycleService() {
         private const val ACTION_OFF = "dev.awake.OFF"
         private const val ACTION_KEEP = "dev.awake.KEEP"
         private const val ACTION_ROTATE = "dev.awake.ROTATE"
+        /** Notification timer buttons: the minutes follow, e.g. dev.awake.TIMER_30 (0 = no limit). */
+        private const val ACTION_TIMER = "dev.awake.TIMER_"
         private const val TAG = "Awake"
         /** Below this the front camera can't make out a face, so don't bother opening it. */
         private const val DARK_LUX = 3f
@@ -283,6 +285,8 @@ class AwakeService : LifecycleService() {
             ACTION_OFF -> SettingsStore.update { it.allOff() }
             ACTION_KEEP -> SettingsStore.setKeepOn(!SettingsStore.value.keepOn)
             ACTION_ROTATE -> cycleRotation()
+            else -> intent?.action?.takeIf { it.startsWith(ACTION_TIMER) }?.removePrefix(ACTION_TIMER)?.toIntOrNull()
+                ?.let { SettingsStore.setTimer(it) }
         }
         if (!SettingsStore.value.needsService) {
             stopSelf()
@@ -1127,7 +1131,14 @@ class AwakeService : LifecycleService() {
         // Android always shows Live Updates expanded, so keep them compact: no long details then.
         if (s.notifDetails && n.details.isNotEmpty() && !live) b.setStyle(NotificationCompat.BigTextStyle().bigText(n.details))
         if (s.notifButtons) {
-            if (caffeinated) b.addAction(0, "Turn off", action(ACTION_KEEP, 1))
+            if (caffeinated) {
+                b.addAction(0, "Turn off", action(ACTION_KEEP, 1))
+                // Change the timer from here: the two choices other than the one running (Android allows three buttons).
+                val current = if (s.timerEndsAt > 0) s.timerMinutes else 0
+                listOf(0 to "No limit", 30 to "30 min", 60 to "1 hour").filter { it.first != current }.take(2).forEach { (m, label) ->
+                    b.addAction(0, label, action(ACTION_TIMER + m, 10 + m))
+                }
+            }
             else b.addAction(0, "Caffeinate", action(ACTION_KEEP, 1))
                 .addAction(0, "Rotate", action(ACTION_ROTATE, 2))
                 .addAction(0, "All off", action(ACTION_OFF, 3))
