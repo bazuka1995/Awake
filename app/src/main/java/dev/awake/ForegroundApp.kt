@@ -32,7 +32,8 @@ class ForegroundApp(private val context: Context) {
         val e = UsageEvents.Event()
         while (events.hasNextEvent()) {
             events.getNextEvent(e)
-            if (e.eventType == UsageEvents.Event.ACTIVITY_RESUMED) current = e.packageName
+            // The invisible notification-button activity isn't "the app in front".
+            if (e.eventType == UsageEvents.Event.ACTIVITY_RESUMED && e.className != NotifActionActivity::class.java.name) current = e.packageName
         }
         since = now
         return current

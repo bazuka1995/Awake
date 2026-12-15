@@ -143,6 +143,12 @@ class AwakeService : LifecycleService() {
                 Intent.ACTION_SCREEN_OFF -> {
                     if (screenOn) EventLog.add(LogKind.OFF, "Screen turned off" + if (wasAwake) "" else lastOffWhy)
                     screenOn = false; face.cancel(); endWarning(); asleepHold = false; eyesClosedSince = 0; rearmWarning = false; lookedUntil = 0
+                    // You turned the screen off: Caffeinate (and its timer) ends with it, if you want that.
+                    val s = SettingsStore.value
+                    if (s.keepOn && s.caffeinateOffWithScreen) {
+                        EventLog.add(LogKind.OFF, "Caffeinate off: screen turned off")
+                        SettingsStore.update { it.copy(keepOn = false, timerEndsAt = 0) }
+                    }
                 }
                 Intent.ACTION_SCREEN_ON, Intent.ACTION_USER_PRESENT -> {
                     if (!screenOn) EventLog.add(LogKind.INFO, "Screen turned on")
@@ -264,9 +270,10 @@ class AwakeService : LifecycleService() {
             else -> {
                 if (h == pendingHead) pendingCount++ else { pendingHead = h; pendingCount = 1 }
                 val turned = now - tilt.lastTurnAt < TURN_WINDOW_MS
-                if (pendingCount >= 2 && (turned || current == null)) {
+                val needed = settings.rotationConfirmLooks.coerceIn(1, 4)
+                if (pendingCount >= needed && (turned || current == null)) {
                     headAngle = h; pendingHead = null; pendingCount = 0; steadyLooks = 0
-                } else if (pendingCount >= 2) {
+                } else if (pendingCount >= needed) {
                     Log.d(TAG, "face says $h but the phone hasn't turned: staying at $current")
                 }
             }
@@ -384,7 +391,7 @@ class AwakeService : LifecycleService() {
         val wallNow = System.currentTimeMillis()
 
         if (base.keepOn && base.timerEndsAt > 0 && wallNow >= base.timerEndsAt) {
-            EventLog.add(LogKind.OFF, "Timer finished")
+            EventLog.add(LogKind.OFF, "Caffeinate timer finished")
             SettingsStore.update { it.copy(keepOn = false, timerEndsAt = 0) }
             return
         }
@@ -429,9 +436,18 @@ class AwakeService : LifecycleService() {
             lastRulePkg = rulePkg
         }
 
+        // Caffeinate, a schedule or an app rule that keeps the screen on outranks everything else: it is the only
+        // reason shown, and the angle, hand and face checks rest meanwhile (saving battery).
+        val overarching = when {
+            base.keepOn -> "Caffeinate"
+            s.keepOn -> activeSchedules.firstOrNull { it.changes.keepOn == true }?.name ?: "Schedule"
+            rule?.keepOn == true -> appLabel ?: "App rule"
+            else -> null
+        }
+
         // Sensors only while the screen is on.
-        val watchMotion = s.tiltMode || s.heldMode || (s.faceMode && s.darkFallback)
-        val useFace = s.faceMode || rotationMode == RotationMode.FACE
+        val watchMotion = overarching == null && (s.tiltMode || s.heldMode || (s.faceMode && s.darkFallback))
+        val useFace = (s.faceMode && overarching == null) || rotationMode == RotationMode.FACE
         // The light sensor rides along with the motion sensors; face features want it to skip pointless dark looks.
         // Also while controlling rotation, so the Rotate tab can say which way the phone is turned.
         if (screenOn && (watchMotion || useFace || s.asleepMode || rotationMode != RotationMode.SYSTEM)) tilt.start() else tilt.stop()
@@ -452,24 +468,21 @@ class AwakeService : LifecycleService() {
         val luxDark = lux != null && lux < DARK_LUX
         val dark = luxDark || (lastTooDarkAt > 0 && now - lastTooDarkAt < maxOf(s.faceIntervalSec * 2_000L, 10_000L))
 
-        val others = buildList {
-            if (base.keepOn) add(if (base.timerEndsAt > 0) "Timer" else "Always on")
-            else if (s.keepOn) add(activeSchedules.firstOrNull { it.changes.keepOn == true }?.name ?: "Schedule")
-            if (rule?.keepOn == true) add(appLabel ?: "App rule")
+        val others = if (overarching != null) listOf(overarching) else buildList {
             if (s.whileCharging && charging) add("Charging")
             if (s.unfoldedKeepOn && isUnfolded) add("Unfolded")
             if (s.tiltMode && tiltOk) add("Angle")
             if (s.heldMode && t != null && !resting) add("In hand")
         }
         val found = when {
-            !s.faceMode -> others
+            !s.faceMode || overarching != null -> others
             faceRecent -> others + "Looking"
             touchRecent -> others + "Touching"
             // Can't see you: fall back to KinScreen-style "is it in a hand?"
             dark && s.darkFallback && t != null && !resting -> others + "Dark, in hand"
             else -> others
         }
-            .let { if (now < lookedUntil && "Looking" !in it) it + "You looked" else it }
+            .let { if (overarching == null && now < lookedUntil && "Looking" !in it) it + "You looked" else it }
 
         // Falling asleep: eyes shut long enough while something plays = pause it and let the screen sleep.
         val mediaPlaying = getSystemService(AudioManager::class.java).isMusicActive
@@ -485,8 +498,13 @@ class AwakeService : LifecycleService() {
             asleepHold = true
             eyesClosedSince = 0
             endWarning()
+            // Caffeinate: falling asleep ends it too, unless you chose to keep the screen on regardless.
+            if (base.keepOn && s.asleepEndsCaffeinate) {
+                EventLog.add(LogKind.OFF, "Caffeinate off: you fell asleep")
+                SettingsStore.update { it.copy(keepOn = false, timerEndsAt = 0) }
+            }
         }
-        val reasons = if (asleepHold) emptyList() else found
+        val reasons = if (asleepHold && !(base.keepOn && !s.asleepEndsCaffeinate)) emptyList() else found
 
         // History: what started keeping it on, and what ended.
         if (reasons != lastReasons) {
@@ -662,7 +680,7 @@ class AwakeService : LifecycleService() {
             lastWidgetKey = widgetKey
             lifecycleScope.launch { AwakeWidget.refresh(this@AwakeService) }
         }
-        updateNotification(status, s, faceKnown = head != null && headAngle != null && now - headSeenAt < HEAD_MEMORY_MS)
+        updateNotification(status, s, faceKnown = head != null && headAngle != null && now - headSeenAt < HEAD_MEMORY_MS, overarching = overarching)
     }
 
     /** Plain words for why a keep-on reason ended, for the history log. */
@@ -679,7 +697,7 @@ class AwakeService : LifecycleService() {
         "Touching" -> "no touch for ${s.faceGraceSec}s"
         "Charging" -> "unplugged"
         "Unfolded" -> "folded"
-        "Timer", "Always on" -> "$reason turned off"
+        "Caffeinate" -> "Caffeinate turned off"
         else -> "$reason ended"
     }
 
@@ -735,7 +753,8 @@ class AwakeService : LifecycleService() {
     }
 
     private fun channelFor(s: Settings, awake: Boolean): String {
-        val icon = (s.notifLiveUpdate && s.keepOn) || s.notifIcon == NotifIcon.ALWAYS || (s.notifIcon == NotifIcon.WHILE_AWAKE && awake)
+        // Caffeinate always shows its coffee cup in the status bar, Live Update or not.
+        val icon = s.keepOn || s.notifIcon == NotifIcon.ALWAYS || (s.notifIcon == NotifIcon.WHILE_AWAKE && awake)
         // Android only shows status bar icons for notifications above "silent", so the icon needs the normal level
         // (still without sound or vibration). Without the icon it sits in the Silent section.
         return if (icon) CH_HIGH else CH_LOW
@@ -746,19 +765,37 @@ class AwakeService : LifecycleService() {
         return if (ms >= 60_000) "${ms / 60_000} min" else "${ms / 1000} s"
     }
 
-    private fun updateNotification(st: Status, s: Settings, faceKnown: Boolean) {
+    private fun clock(wallMs: Long): String = android.text.format.DateFormat.getTimeFormat(this).format(java.util.Date(wallMs))
+
+    /**
+     * Nothing here may change every second: each change rebuilds the notification, which costs battery and makes
+     * Android redraw its buttons (they visibly pulse). Countdowns are left to Android's own chronometer.
+     */
+    private fun updateNotification(st: Status, s: Settings, faceKnown: Boolean, overarching: String?) {
+        val base = SettingsStore.value
+        val caffeinated = base.keepOn
         val title = when {
             st.warningSec != null -> "Going to sleep in ${st.warningSec} s"
-            st.awake -> "Screen staying on"
+            caffeinated -> if (base.timerEndsAt > 0) "Caffeinate timer" else "Caffeinate"
+            overarching != null -> "Kept on by $overarching"
+            st.awake -> "Screen kept on"
             else -> "Screen sleeps normally"
         }
-        val short = if (st.awake) st.reasons.joinToString(" · ") else "Sleeps after ${screenTimeoutText()} without a touch"
+        val short = when {
+            caffeinated && base.timerEndsAt > 0 -> "Screen stays on until ${clock(base.timerEndsAt)}"
+            caffeinated -> "Screen stays on until you turn it off"
+            overarching != null && st.appRuleActive && st.foregroundLabel == overarching -> "While $overarching is open"
+            overarching != null -> "Schedule is keeping the screen on"
+            st.awake -> st.reasons.joinToString(" · ")
+            else -> "Sleeps after ${screenTimeoutText()} without a touch"
+        }
         val lines = buildList {
-            add(if (st.awake) "Kept on by: ${st.reasons.joinToString(", ")}" else "Nothing is keeping it on (sleeps after ${screenTimeoutText()})")
-            st.timerLeftSec?.let { add("Timer: %d:%02d left".format(it / 60, it % 60)) }
+            if (overarching == null) {
+                add(if (st.awake) "Kept on by: ${st.reasons.joinToString(", ")}" else "Nothing is keeping it on (sleeps after ${screenTimeoutText()})")
+            }
             if (st.warningSec != null) add("Dimmed: touch the screen or look at it to keep it on")
             if (st.activeSchedules.isNotEmpty()) add("Schedule: ${st.activeSchedules.joinToString()}")
-            st.asleepText?.let { add("Falling asleep: $it") }
+            st.asleepText?.let { add("Falling asleep: " + it.replace(Regex("""Eyes closed \d+s"""), "Eyes closed")) }
             st.batteryGuardReason?.let { add("Battery guard: camera paused ($it)") }
             if (st.foregroundLabel != null) {
                 val pkg = st.foregroundApp!!
@@ -769,31 +806,35 @@ class AwakeService : LifecycleService() {
                 )
             }
             add(
-                "Rotation: " + when (st.rotationMode) {
-                    RotationMode.SYSTEM -> "not controlled"
-                    RotationMode.AUTO -> "auto-rotate"
-                    RotationMode.PORTRAIT -> "locked portrait"
-                    RotationMode.FACE -> "${st.orientationLabel}, " +
-                        if (faceKnown) "following your face" else "following gravity until it sees you"
-                } + if (st.appRuleActive && st.rotationMode != RotationMode.SYSTEM) " (app rule)" else ""
+                "Rotation: " + when {
+                    st.rotationHandsOffSec != null -> "left to you for now"
+                    else -> when (st.rotationMode) {
+                        RotationMode.SYSTEM -> "not controlled"
+                        RotationMode.AUTO -> "auto-rotate"
+                        RotationMode.PORTRAIT -> "locked portrait"
+                        RotationMode.FACE -> "${st.orientationLabel}, " +
+                            if (faceKnown) "following your face" else "following gravity until it sees you"
+                    } + if (st.appRuleActive && st.rotationMode != RotationMode.SYSTEM) " (app rule)" else ""
+                }
             )
-            if (s.faceMode || st.rotationMode == RotationMode.FACE) {
+            if ((s.faceMode && overarching == null) || st.rotationMode == RotationMode.FACE) {
                 add(
                     "Face: " + when {
-                        st.dark -> "too dark to see" + (st.lux?.let { " (%.0f lux)".format(it) } ?: "")
+                        st.dark -> "too dark to see"
                         st.faceSecondsAgo == null -> "not seen yet"
-                        st.faceSecondsAgo < 2 -> "seen just now" + (if (st.eyesOpen == false) ", eyes closed" else "")
-                        else -> "seen ${st.faceSecondsAgo} s ago"
+                        st.faceSecondsAgo < 60 -> "seen in the last minute" + (if (st.eyesOpen == false) ", eyes closed" else "")
+                        else -> "seen ${st.faceSecondsAgo / 60} min ago"
                     }
                 )
             }
-            if (st.tiltDeg != null && st.holdState != null) add("Phone: ${st.tiltDeg}°, ${st.holdState.lowercase()}")
+            if (overarching == null && st.tiltDeg != null && st.holdState != null)
+                add("Phone: about ${(st.tiltDeg + 5) / 10 * 10}°, ${st.holdState.lowercase()}")
             st.note?.let { add(it) }
         }
         val n = NotifContent(title, short, lines.joinToString("\n"), st.awake)
         // Rebuild only when something shown changes (text, look settings, or the buttons' labels).
-        val key = listOf(n, s.notifIcon, s.notifHighPriority, s.notifStateIcon, s.notifDetails, s.notifButtons,
-            s.notifOnLockScreen, s.notifLiveUpdate, s.keepOn, s.timerEndsAt, st.rotationMode)
+        val key = listOf(n, s.notifIcon, s.notifStateIcon, s.notifDetails, s.notifButtons,
+            s.notifOnLockScreen, s.notifLiveUpdate, base.keepOn, base.timerEndsAt)
         if (key == lastNotifKey) return
         lastNotifKey = key
         lastNotif = n
@@ -804,26 +845,37 @@ class AwakeService : LifecycleService() {
 
     private fun buildNotification(n: NotifContent): Notification {
         val s = SettingsStore.value
-        fun action(a: String, code: Int) = PendingIntent.getService(this, code,
-            Intent(this, AwakeService::class.java).setAction(a), PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT)
+        // Buttons go through an invisible activity: that's what makes Android close the shade after the tap.
+        fun action(a: String, code: Int) = PendingIntent.getActivity(this, code,
+            Intent(this, NotifActionActivity::class.java).setAction(a)
+                .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_NO_ANIMATION or Intent.FLAG_ACTIVITY_EXCLUDE_FROM_RECENTS),
+            PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT)
         val open = PendingIntent.getActivity(this, 0, Intent(this, MainActivity::class.java),
             PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT)
-        val b = NotificationCompat.Builder(this, channelFor(s, n.awake))
-            .setSmallIcon(if (s.notifStateIcon && !n.awake) R.drawable.ic_sleep else R.drawable.ic_awake)
+        val caffeinated = s.keepOn
+        val channel = channelFor(s, n.awake)
+        val b = NotificationCompat.Builder(this, channel)
+            .setSmallIcon(
+                when {
+                    caffeinated -> R.drawable.ic_coffee
+                    s.notifStateIcon && !n.awake -> R.drawable.ic_sleep
+                    else -> R.drawable.ic_awake
+                }
+            )
             .setContentTitle(n.title)
             .setContentText(n.short)
             .setContentIntent(open)
             .setVisibility(if (s.notifOnLockScreen) NotificationCompat.VISIBILITY_PUBLIC else NotificationCompat.VISIBILITY_SECRET)
             .setPriority(
-                when (channelFor(s, n.awake)) {
+                when (channel) {
                     CH_MIN -> NotificationCompat.PRIORITY_MIN
                     CH_HIGH -> NotificationCompat.PRIORITY_DEFAULT
                     else -> NotificationCompat.PRIORITY_LOW
                 }
             )
-        // Live Update (Android 16+): a status bar chip, only while Caffeinate (the keep-on button) is on.
+        // Live Update (Android 16+): a status bar chip, only while Caffeinate is on.
         // Android always shows those expanded; the rest of the time it's an ordinary, collapsible notification.
-        val live = s.notifLiveUpdate && s.keepOn
+        val live = s.notifLiveUpdate && caffeinated
         if (live) {
             b.setRequestPromotedOngoing(true)
             if (s.timerEndsAt > 0) {
@@ -834,7 +886,8 @@ class AwakeService : LifecycleService() {
         // Android always shows Live Updates expanded, so keep them compact: no long details then.
         if (s.notifDetails && n.details.isNotEmpty() && !live) b.setStyle(NotificationCompat.BigTextStyle().bigText(n.details))
         if (s.notifButtons) {
-            b.addAction(0, if (s.keepOn) "Let sleep" else "Keep on", action(ACTION_KEEP, 1))
+            if (caffeinated) b.addAction(0, "Turn off", action(ACTION_KEEP, 1))
+            else b.addAction(0, "Caffeinate", action(ACTION_KEEP, 1))
                 .addAction(0, "Rotate", action(ACTION_ROTATE, 2))
                 .addAction(0, "All off", action(ACTION_OFF, 3))
         }

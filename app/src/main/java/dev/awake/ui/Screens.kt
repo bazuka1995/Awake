@@ -517,6 +517,17 @@ fun RotateScreen(s: Settings, status: Status, perms: Perms) = Page("Rotate", sta
             )
         }
     })
+    SettingsGroup("Follow face", listOf {
+        var n by remember(s.rotationConfirmLooks) { mutableFloatStateOf(s.rotationConfirmLooks.toFloat()) }
+        val looks = n.roundToInt()
+        ControlRow("Checks before turning", if (looks == 1) "1 look" else "$looks looks",
+            "Camera checks in a row that must agree before the screen turns to a new direction (and only after you turn " +
+                "the phone). More = fewer wrong flips, but turning takes a little longer.",
+            Icons.Rounded.CameraAlt) {
+            Slider(value = n, onValueChange = { n = it }, valueRange = 1f..4f, steps = 2,
+                onValueChangeFinished = { SettingsStore.update { it.copy(rotationConfirmLooks = n.roundToInt()) } })
+        }
+    })
     SettingsGroup("When you rotate yourself", listOf {
         var min by remember(s.rotationPauseMin) { mutableFloatStateOf(s.rotationPauseMin.toFloat()) }
         ControlRow("Leave it to you for", "${min.roundToInt()} min",
@@ -606,7 +617,7 @@ fun AppSettingsScreen(s: Settings, status: Status, perms: Perms) = Page("Setting
                 s.notifDetails, { v -> SettingsStore.update { it.copy(notifDetails = v) } }, Icons.Rounded.Subject)
         },
         {
-            SwitchRow("Show buttons", "Keep on, Rotate and All off",
+            SwitchRow("Show buttons", "Caffeinate, Rotate and All off; just Turn off while Caffeinate is on",
                 s.notifButtons, { v -> SettingsStore.update { it.copy(notifButtons = v) } }, Icons.Rounded.SmartButton)
         },
         {
@@ -622,6 +633,17 @@ fun AppSettingsScreen(s: Settings, status: Status, perms: Perms) = Page("Setting
         {
             ActionRow("More in Android settings", "Sound, vibration, bubbles and other options for this notification",
                 Icons.Rounded.OpenInNew) { perms.openNotificationSettings() }
+        },
+    ))
+    SettingsGroup("Caffeinate", listOf(
+        {
+            SwitchRow("Turn off with the screen", "Pressing the power button ends Caffeinate and its timer",
+                s.caffeinateOffWithScreen, { v -> SettingsStore.update { it.copy(caffeinateOffWithScreen = v) } }, Icons.Rounded.PowerSettingsNew)
+        },
+        {
+            SwitchRow("Falling asleep ends it", "With Falling asleep on: closing your eyes turns Caffeinate off too. " +
+                "Off: playback still pauses but the screen stays on",
+                s.asleepEndsCaffeinate, { v -> SettingsStore.update { it.copy(asleepEndsCaffeinate = v) } }, Icons.Rounded.Bedtime)
         },
     ))
     SchedulesGroup(s, status)

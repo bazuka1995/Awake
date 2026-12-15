@@ -61,6 +61,8 @@ data class Settings(
     val swapSides: Boolean = false,
     /** After you change rotation yourself, Awake leaves it alone this many minutes. */
     val rotationPauseMin: Int = 5,
+    /** Follow face: matching camera checks in a row before the screen turns to a new direction. */
+    val rotationConfirmLooks: Int = 2,
 
     /** Per-app rules, by package name. */
     val appRules: Map<String, AppRule> = emptyMap(),
@@ -80,6 +82,10 @@ data class Settings(
     val notifOnLockScreen: Boolean = true,
     /** Ask Android 16+ to show the status as a Live Update chip in the status bar (and in islands that show them). */
     val notifLiveUpdate: Boolean = false,
+    /** Caffeinate ends (with its timer) when the screen is turned off. */
+    val caffeinateOffWithScreen: Boolean = true,
+    /** Falling asleep also ends Caffeinate; otherwise it only pauses playback and the screen stays on. */
+    val asleepEndsCaffeinate: Boolean = true,
 
     /** Dim the screen for a few seconds before letting it sleep; a touch or a look cancels. */
     val warnBeforeSleep: Boolean = true,
@@ -168,6 +174,7 @@ object SettingsStore {
             rotation = rotationOf(sp.getString("rotation", null)) ?: d.rotation,
             swapSides = sp.getBoolean("swapSides", d.swapSides),
             rotationPauseMin = sp.getInt("rotationPauseMin", d.rotationPauseMin),
+            rotationConfirmLooks = sp.getInt("rotationConfirmLooks", d.rotationConfirmLooks),
             appRules = decodeRules(sp.getString("appRules", null)),
             presets = decodePresets(sp.getString("presets", null)),
             appRulesOn = sp.getBoolean("appRulesOn", d.appRulesOn),
@@ -179,6 +186,8 @@ object SettingsStore {
             notifButtons = sp.getBoolean("notifButtons", d.notifButtons),
             notifOnLockScreen = sp.getBoolean("notifOnLockScreen", d.notifOnLockScreen),
             notifLiveUpdate = sp.getBoolean("notifLiveUpdate", d.notifLiveUpdate),
+            caffeinateOffWithScreen = sp.getBoolean("caffeinateOffWithScreen", d.caffeinateOffWithScreen),
+            asleepEndsCaffeinate = sp.getBoolean("asleepEndsCaffeinate", d.asleepEndsCaffeinate),
             warnBeforeSleep = sp.getBoolean("warnBeforeSleep", d.warnBeforeSleep),
             warnSec = sp.getInt("warnSec", d.warnSec),
             customMotionThreshold = sp.getFloat("customMotionThreshold", d.customMotionThreshold),
@@ -218,6 +227,7 @@ object SettingsStore {
             .putString("rotation", s.rotation.name)
             .putBoolean("swapSides", s.swapSides)
             .putInt("rotationPauseMin", s.rotationPauseMin)
+            .putInt("rotationConfirmLooks", s.rotationConfirmLooks)
             .putString("appRules", encodeRules(s.appRules))
             .putString("presets", encodePresets(s.presets))
             .putBoolean("appRulesOn", s.appRulesOn)
@@ -229,6 +239,8 @@ object SettingsStore {
             .putBoolean("notifButtons", s.notifButtons)
             .putBoolean("notifOnLockScreen", s.notifOnLockScreen)
             .putBoolean("notifLiveUpdate", s.notifLiveUpdate)
+            .putBoolean("caffeinateOffWithScreen", s.caffeinateOffWithScreen)
+            .putBoolean("asleepEndsCaffeinate", s.asleepEndsCaffeinate)
             .putBoolean("warnBeforeSleep", s.warnBeforeSleep)
             .putInt("warnSec", s.warnSec)
             .putFloat("customMotionThreshold", s.customMotionThreshold)
