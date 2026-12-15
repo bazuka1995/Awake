@@ -71,3 +71,7 @@ Open the folder in Android Studio, or run `./gradlew assembleDebug`. You need JD
 ## Permissions
 
 These are asked for when a feature needs them, and the Settings tab has a button for each: Display over other apps, Modify system settings, Usage access, Camera, Notifications and Unrestricted battery. Location (approximate) is asked for only to work out sunrise and sunset for schedules. If you refused the camera with "Don't ask again", asking again opens Awake's page in Android's settings so you can allow it there.
+
+## Licence
+
+MIT: see [LICENSE](LICENSE).
