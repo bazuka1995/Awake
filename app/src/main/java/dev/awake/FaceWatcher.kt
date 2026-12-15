@@ -57,11 +57,15 @@ class FaceWatcher(private val context: Context, private val onResult: (FaceResul
     private val main = Handler(Looper.getMainLooper())
     private val executor = Executors.newSingleThreadExecutor()
     // Two detectors: the eye-open classifier costs extra, so it only runs when something needs the eyes.
+    @androidx.annotation.OptIn(androidx.camera.camera2.interop.ExperimentalCamera2Interop::class)
+    private fun cameraId(info: androidx.camera.core.CameraInfo) =
+        runCatching { androidx.camera.camera2.interop.Camera2CameraInfo.from(info).cameraId }.getOrDefault("?")
+
     private fun detectorWith(eyes: Boolean) = FaceDetection.getClient(
         FaceDetectorOptions.Builder()
             .setPerformanceMode(FaceDetectorOptions.PERFORMANCE_MODE_FAST)
             .setClassificationMode(if (eyes) FaceDetectorOptions.CLASSIFICATION_MODE_ALL else FaceDetectorOptions.CLASSIFICATION_MODE_NONE)
-            .setMinFaceSize(0.15f)
+            .setMinFaceSize(0.1f)
             .build()
     )
     private val eyeLazy = lazy { detectorWith(true) }
@@ -110,7 +114,9 @@ class FaceWatcher(private val context: Context, private val onResult: (FaceResul
                     .build()
                 analysis.setAnalyzer(executor, ::analyze)
                 p.unbindAll()
-                p.bindToLifecycle(this, CameraSelector.DEFAULT_FRONT_CAMERA, analysis)
+                val cam = p.bindToLifecycle(this, CameraSelector.DEFAULT_FRONT_CAMERA, analysis)
+                // Foldables have a front camera on each screen: note which one this is, to check it faces you unfolded.
+                Log.d(TAG, "camera " + cameraId(cam.cameraInfo) + " of " + p.availableCameraInfos.count { it.lensFacing == CameraSelector.LENS_FACING_FRONT } + " front")
                 bound = true
                 then()
             } catch (e: Exception) {
