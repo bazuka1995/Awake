@@ -47,6 +47,7 @@ class AwakeService : LifecycleService() {
         private const val NOTIF_ID = 1
         private const val ACTION_OFF = "dev.awake.OFF"
         private const val ACTION_KEEP = "dev.awake.KEEP"
+        private const val ACTION_CAFFEINATE_OFF = "dev.awake.CAFFEINATE_OFF"
         private const val ACTION_ROTATE = "dev.awake.ROTATE"
         /** Notification timer buttons: the minutes follow, e.g. dev.awake.TIMER_30 (0 = no limit). */
         private const val ACTION_TIMER = "dev.awake.TIMER_"
@@ -285,6 +286,7 @@ class AwakeService : LifecycleService() {
             ACTION_OFF -> SettingsStore.update { it.allOff() }
             ACTION_KEEP -> SettingsStore.setKeepOn(!SettingsStore.value.keepOn)
             ACTION_ROTATE -> cycleRotation()
+            ACTION_CAFFEINATE_OFF -> if (SettingsStore.value.keepOn) SettingsStore.setKeepOn(false)
             else -> intent?.action?.takeIf { it.startsWith(ACTION_TIMER) }?.removePrefix(ACTION_TIMER)?.toIntOrNull()
                 ?.let { SettingsStore.setTimer(it) }
         }
@@ -1021,8 +1023,8 @@ class AwakeService : LifecycleService() {
             else -> "Screen sleeps normally"
         }
         val short = when {
-            caffeinated && base.timerEndsAt > 0 -> "Screen stays on until ${clock(base.timerEndsAt)}"
-            caffeinated -> "Screen stays on until you turn it off"
+            caffeinated && base.timerEndsAt > 0 -> "On until ${clock(base.timerEndsAt)} · tap to turn off"
+            caffeinated -> "Screen stays on · tap to turn off"
             overarching != null && st.appRuleActive && st.foregroundLabel == overarching -> "While $overarching is open"
             overarching != null -> "Schedule is keeping the screen on"
             st.awake -> st.reasons.joinToString(" · ")
@@ -1109,7 +1111,8 @@ class AwakeService : LifecycleService() {
             )
             .setContentTitle(n.title)
             .setContentText(n.short)
-            .setContentIntent(open)
+            // While Caffeinate is on, tapping the notification turns it off: the buttons are free for timers.
+            .setContentIntent(if (caffeinated) action(ACTION_CAFFEINATE_OFF, 4) else open)
             .setVisibility(if (s.notifOnLockScreen) NotificationCompat.VISIBILITY_PUBLIC else NotificationCompat.VISIBILITY_SECRET)
             .setPriority(
                 when (channel) {
@@ -1132,11 +1135,10 @@ class AwakeService : LifecycleService() {
         if (s.notifDetails && n.details.isNotEmpty() && !live) b.setStyle(NotificationCompat.BigTextStyle().bigText(n.details))
         if (s.notifButtons) {
             if (caffeinated) {
-                b.addAction(0, "Turn off", action(ACTION_KEEP, 1))
-                // Change the timer from here: the two choices other than the one running (Android allows three buttons).
+                // Change the timer from here (the notification itself turns it off). Tapping the running one restarts it.
                 val current = if (s.timerEndsAt > 0) s.timerMinutes else 0
-                listOf(0 to "No limit", 30 to "30 min", 60 to "1 hour").filter { it.first != current }.take(2).forEach { (m, label) ->
-                    b.addAction(0, label, action(ACTION_TIMER + m, 10 + m))
+                listOf(0 to "No limit", 30 to "30 min", 60 to "1 hour").forEach { (m, label) ->
+                    b.addAction(0, if (m == current) "$label ✓" else label, action(ACTION_TIMER + m, 10 + m))
                 }
             }
             else b.addAction(0, "Caffeinate", action(ACTION_KEEP, 1))
