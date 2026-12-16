@@ -372,6 +372,7 @@ class AwakeService : LifecycleService() {
      * and the phone was actually turned recently: one odd reading while you hold it still can't flip the screen.
      */
     private fun updateHead(h: Int, sure: Boolean, now: Long) {
+        Log.d(TAG, "head look: face $h° sure=$sure, eyes were $headAngle, pending $pendingHead x$pendingCount, phone edge ${tilt.downEdge}, turned ${now - tilt.lastTurnAt} ms ago")
         // Head tilted about halfway between two directions: the face counts as seen, but says nothing about rotation.
         if (!sure) {
             Log.d(TAG, "face direction unclear (tilted ~45°): ignored for rotation")
@@ -969,7 +970,8 @@ class AwakeService : LifecycleService() {
             // Not while it's left to you: nothing is applied then.
             if (lastOrientation != null && screenOn && !handsOff) EventLog.add(LogKind.ROTATE, "Screen: ${orientationLabel(orientation)}" +
                 when (rotationMode) {
-                    RotationMode.FACE -> if (eyesHold) " (your eyes are turned with the phone)" else " (Follow face: your eyes match the phone)"
+                    RotationMode.FACE -> (if (eyesHold) " (your eyes are turned with the phone" else " (Follow face: your eyes match the phone") +
+                        ": eyes ${headAngle?.let { "$it°" } ?: "not seen"}, phone ${edge?.let { "${it * 90}°" } ?: "flat"})"
                     else -> " (${rotationMode.label})"
                 })
             lastOrientation = orientation
