@@ -127,6 +127,8 @@ class AwakeService : LifecycleService() {
     private var eyesOpen: Boolean? = null
     private var headAngle: Int? = null
     private var headSeenAt = 0L
+    /** When a look last showed your eyes the way [headAngle] says (Follow face holds the screen only after one since the last turn). */
+    private var headConfirmedAt = 0L
     /** Follow-face checks in a row that found the head pointing the same way. */
     private var steadyLooks = 0
     private var lastDownEdge: Int? = null
@@ -389,8 +391,8 @@ class AwakeService : LifecycleService() {
         headSeenAt = now
         val current = headAngle
         when {
-            current == null && pendingHead == null && h == tilt.downEdge?.times(90) -> { headAngle = h; steadyLooks = 0 }
-            h == current -> { pendingHead = null; pendingCount = 0; steadyLooks++ }
+            current == null && pendingHead == null && h == tilt.downEdge?.times(90) -> { headAngle = h; steadyLooks = 0; headConfirmedAt = now }
+            h == current -> { pendingHead = null; pendingCount = 0; steadyLooks++; headConfirmedAt = now }
             else -> {
                 if (h == pendingHead) pendingCount++ else { pendingHead = h; pendingCount = 1; pendingSince = now }
                 // Turned shortly before this direction was first seen: a confirming look that lands later still counts.
@@ -398,7 +400,7 @@ class AwakeService : LifecycleService() {
                 val needed = settings.rotationConfirmLooks.coerceIn(1, 4) + if (disagrees) 1 else 0
                 pendingNeeded = needed
                 if (pendingCount >= needed && (turned || current == null)) {
-                    headAngle = h; pendingHead = null; pendingCount = 0; steadyLooks = 0
+                    headAngle = h; pendingHead = null; pendingCount = 0; steadyLooks = 0; headConfirmedAt = now
                 } else if (pendingCount >= needed) {
                     Log.d(TAG, "face says $h but the phone hasn't turned: staying at $current")
                     steadyLooks++ // stays pending (a turn can still confirm it) but checks at the normal pace again
@@ -423,36 +425,6 @@ class AwakeService : LifecycleService() {
     private fun cameraToScreen(h: Int) = if (settings.swapSides && h % 180 == 90) (h + 180) % 360 else h
 
     /** Displays whose natural (rotation 0) orientation is landscape, e.g. tablets: portrait is rotation 270 there. */
-    /** Since when the app in front has held the screen in another direction than Follow face wants (0 = it hasn't). */
-    private var appHeldSince = 0L
-    private var lastHeldLog = -1
-
-    /**
-     * Follow face's rotation lock, [want] in Surface.ROTATION_* units. An app that sets its own direction (YouTube full
-     * screen) beats the lock, and only leaves full screen when you turn the phone with auto-rotate on. So when the
-     * screen stays turned away from what Follow face wants, and gravity agrees with it (you turned the phone, you're
-     * not lying on your side), hand over to auto-rotate until the screen follows, then lock again.
-     */
-    private fun faceLock(want: Int, edge: Int?, now: Long): Int {
-        val shown = getSystemService(android.hardware.display.DisplayManager::class.java)
-            .getDisplay(android.view.Display.DEFAULT_DISPLAY)?.rotation
-        val heldAway = shown != null && shown != want && edge == want
-        val handing = appHeldSince > 0 && now - appHeldSince > 1_500
-        if (shown != null && shown != want && screenOn && shown != lastHeldLog) {
-            // Diagnostics: what the screen shows against what Follow face wants, and whether gravity agrees.
-            EventLog.add(LogKind.ROTATE, "App holds the screen at ${shown * 90}°, Follow face wants ${want * 90}°, phone turned to " +
-                (edge?.let { "${it * 90}°" } ?: "?") + if (edge == want) "" else " (not handing over: gravity disagrees)")
-            lastHeldLog = shown
-        } else if (shown == want) lastHeldLog = -1
-        if (!heldAway) {
-            if (handing) EventLog.add(LogKind.ROTATE, "Screen now at ${(shown ?: 0) * 90}°: locking rotation again")
-            appHeldSince = 0
-        } else if (appHeldSince == 0L) appHeldSince = now
-        val nowHanding = appHeldSince > 0 && now - appHeldSince > 1_500
-        if (nowHanding && !handing) EventLog.add(LogKind.ROTATE, "Handing over to auto-rotate so the app can turn")
-        return if (nowHanding) ScreenController.AUTO_ROTATE else want
-    }
-
     private fun naturalLandscape(): Boolean {
         val rot = getSystemService(android.hardware.display.DisplayManager::class.java)
             .getDisplay(android.view.Display.DEFAULT_DISPLAY)?.rotation ?: return false
@@ -981,21 +953,23 @@ class AwakeService : LifecycleService() {
         // are naturally landscape, so "portrait" is rotation 270 there.
         val natLand = (rotationMode == RotationMode.PORTRAIT || rotationMode == RotationMode.FACE) && naturalLandscape()
         val head = headAngle ?: edge?.times(90) ?: if (natLand) 270 else 0
+        // Follow face is auto-rotate, except while your eyes are turned with the phone (lying on your side, or on your
+        // back with it above you): then it holds the screen the way your eyes are. Only a look since the phone last
+        // turned counts, so turning the phone always rotates at once, like auto-rotate (and YouTube can go full screen).
+        val eyesHold = rotationMode == RotationMode.FACE && headAngle != null && headConfirmedAt > tilt.lastTurnAt &&
+            (edge == null || edge * 90 != headAngle)
         val orientation = when (rotationMode) {
             RotationMode.SYSTEM -> ActivityInfo.SCREEN_ORIENTATION_UNSPECIFIED
             RotationMode.AUTO -> ActivityInfo.SCREEN_ORIENTATION_FULL_SENSOR
             RotationMode.PORTRAIT -> ActivityInfo.SCREEN_ORIENTATION_PORTRAIT
-            RotationMode.FACE -> orientationForHead(if (natLand) (head + 90) % 360 else head)
+            RotationMode.FACE -> if (eyesHold) orientationForHead(if (natLand) (head + 90) % 360 else head)
+                else ActivityInfo.SCREEN_ORIENTATION_FULL_SENSOR
         }
         if (orientation != lastOrientation) {
             // Not while it's left to you: nothing is applied then.
             if (lastOrientation != null && screenOn && !handsOff) EventLog.add(LogKind.ROTATE, "Screen: ${orientationLabel(orientation)}" +
                 when (rotationMode) {
-                    RotationMode.FACE -> when {
-                        gravityRules -> " (upright: by gravity)"
-                        headAngle != null && now - headSeenAt < HEAD_MEMORY_MS -> " (following your face)"
-                        else -> " (by gravity, face not seen)"
-                    }
+                    RotationMode.FACE -> if (eyesHold) " (your eyes are turned with the phone)" else " (Follow face: your eyes match the phone)"
                     else -> " (${rotationMode.label})"
                 })
             lastOrientation = orientation
@@ -1016,7 +990,8 @@ class AwakeService : LifecycleService() {
                 RotationMode.SYSTEM -> null
                 RotationMode.AUTO -> ScreenController.AUTO_ROTATE
                 RotationMode.PORTRAIT -> if (natLand) Surface.ROTATION_270 else Surface.ROTATION_0
-                RotationMode.FACE -> faceLock(head / 90, edge, now) // Surface.ROTATION_0..3 are 0..3, like the head direction
+                // Surface.ROTATION_0..3 are 0..3, like the head direction.
+                RotationMode.FACE -> if (eyesHold) head / 90 else ScreenController.AUTO_ROTATE
             }
         )
 
@@ -1240,7 +1215,7 @@ class AwakeService : LifecycleService() {
                         RotationMode.AUTO -> "auto-rotate"
                         RotationMode.PORTRAIT -> "locked portrait"
                         RotationMode.FACE -> "${st.orientationLabel}, " +
-                            if (faceKnown) "following your face" else "following gravity until it sees you"
+                            if (faceKnown) "following your face" else "auto-rotate until it sees you"
                     } + if (st.ruleRotation) " (app rule)" else ""
                 }
             )

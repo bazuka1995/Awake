@@ -225,7 +225,7 @@ private fun rotateLines(base: Settings, st: Status): List<LiveLine> {
                 add(LiveLine(Icons.Rounded.Visibility,
                     if (head == null) "Eyes: not seen yet" else "Eyes: ${eyeWords(head)}"))
                 add(LiveLine(Icons.Rounded.AutoAwesome, when {
-                    head == null -> "Going by the phone's position until it sees your face: $screen."
+                    head == null -> "Auto-rotate until it sees your eyes: $screen."
                     flat -> "The phone is flat, so only your eyes count: $screen."
                     up == null -> "Showing $screen to match your eyes."
                     head == up && head == 0 -> "You and the phone are both upright, so it's portrait."
@@ -237,7 +237,7 @@ private fun rotateLines(base: Settings, st: Status): List<LiveLine> {
                 }))
                 add(LiveLine(Icons.Rounded.Schedule, when {
                     st.cameraActive -> "Checking your face now…"
-                    st.dark -> "Too dark to see you; keeping the last direction it saw"
+                    st.dark -> "Too dark to see you: turn the phone and auto-rotate follows it"
                     st.nextLookSec != null -> "Next face check in ${st.nextLookSec} s (sooner if you turn the phone)"
                     else -> "Not checking right now"
                 }))
@@ -531,8 +531,8 @@ fun RotateScreen(s: Settings, status: Status, perms: Perms) = Page("Rotate", sta
                     RotationMode.SYSTEM -> "Awake leaves rotation to Android."
                     RotationMode.AUTO -> "Auto-rotate: the screen turns with the phone, on both screens."
                     RotationMode.PORTRAIT -> "Always portrait, in every app, even lying on your side."
-                    RotationMode.FACE -> "Turns the screen to match which way your eyes are, not which way is down. " +
-                        "Lying on your side, a phone held upright stays portrait to you."
+                    RotationMode.FACE -> "Auto-rotate, except when your eyes turn with the phone: lying on your side, a phone held " +
+                        "upright to you stays portrait. Turning the phone while sitting up rotates at once, and YouTube goes full screen as usual."
                 },
                 style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant,
                 modifier = Modifier.padding(top = 12.dp, start = 4.dp),
