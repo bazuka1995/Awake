@@ -67,6 +67,12 @@ class CommandReceiver : BroadcastReceiver() {
             }
         }
 
+        // Calibration: look every second for this many minutes and log the angles (for tuning Follow face).
+        x.get("debug_looks")?.toString()?.toIntOrNull()?.let { min ->
+            AwakeService.debugLooksUntil = android.os.SystemClock.elapsedRealtime() + min.coerceIn(0, 15) * 60_000L
+            EventLog.add(LogKind.INFO, "Calibration recording for $min min")
+            return
+        }
         if (x.containsKey("all_off")) {
             SettingsStore.update { it.allOff() }
             EventLog.add(LogKind.INFO, "Automation: everything off")

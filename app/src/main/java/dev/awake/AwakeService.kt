@@ -52,6 +52,8 @@ class AwakeService : LifecycleService() {
         /** Notification timer buttons: the minutes follow, e.g. dev.awake.TIMER_30 (0 = no limit). */
         private const val ACTION_TIMER = "dev.awake.TIMER_"
         private const val TAG = "Awake"
+        /** Until when (elapsedRealtime) to look every second and log the angles, for calibrating Follow face. */
+        @Volatile var debugLooksUntil = 0L
         /** Below this the front camera can't make out a face, so don't bother opening it. */
         private const val DARK_LUX = 3f
         /** Darker than this with the proximity sensor covered: in a pocket or bag. */
@@ -60,6 +62,10 @@ class AwakeService : LifecycleService() {
         private const val MAX_ROTATION_LOOK_SEC = 30
         /** The last look before dimming gets this long; past it (camera slow or busy), it dims anyway. */
         private const val PRE_CHECK_MS = 6_000L
+        /** The phone this far from the way the screen faces: look before Android rotates. */
+        private const val EARLY_LOOK_DEG = 25f
+        /** Your head this far from upright (by gravity) counts as turned with the phone. */
+        private const val HEAD_TURNED_DEG = 40f
         /** Trust the last face direction this long without seeing the face again (e.g. a dark room). */
         private const val HEAD_MEMORY_MS = 10 * 60_000L
         /** A new face direction only counts if the phone was turned within this long. */
@@ -425,6 +431,40 @@ class AwakeService : LifecycleService() {
     /** Follow face's "Swap landscape sides" fixes the camera's direction only: gravity's is already right. */
     private fun cameraToScreen(h: Int) = if (settings.swapSides && h % 180 == 90) (h + 180) % 360 else h
 
+    /** The latest look showed your head turned with the phone (lying down): hold the screen through the turn. */
+    private var headWithPhone = false
+    /** An early look has been asked for during this turn. */
+    private var earlyLooked = false
+
+    private fun displayRotation(): Int? = getSystemService(android.hardware.display.DisplayManager::class.java)
+        .getDisplay(android.view.Display.DEFAULT_DISPLAY)?.rotation
+
+    /** Signed difference a − b in degrees, in −180..180. */
+    private fun angleBetween(a: Float, b: Float) = ((a - b) % 360 + 540) % 360 - 180
+
+    /**
+     * Is your head upright, or turned with the phone? The phone's turn (gravity) minus your face's direction and tilt in
+     * the picture is your head's own tilt from upright: near 0 sitting up whichever way you hold the phone, near the
+     * phone's turn when you lie down with it (measured 16 Dec: sitting within ±10°, 26° mid-way through a quick turn;
+     * lying 85–90°).
+     */
+    private fun checkHeadWithPhone(r: FaceResult, now: Long) {
+        if (settings.swapSides) return // the face directions are swapped there: not calibrated
+        val turn = tilt.turnAngle ?: return // flat or face down: gravity says nothing about the turn
+        val head = kotlin.math.abs(angleBetween(turn, r.headAngle + r.roll))
+        val seen = cameraToScreen(r.headAngle)
+        if (head > HEAD_TURNED_DEG && r.headSure) {
+            if (headAngle == null) headAngle = seen
+            if (seen == headAngle) {
+                if (!headWithPhone) EventLog.add(LogKind.ROTATE, "Your head is turned with the phone (${head.toInt()}°): holding the screen")
+                headWithPhone = true
+                headConfirmedAt = now
+            }
+        } else if (head < HEAD_TURNED_DEG - 15) {
+            headWithPhone = false
+        }
+    }
+
     /** Displays whose natural (rotation 0) orientation is landscape, e.g. tablets: portrait is rotation 270 there. */
     private fun naturalLandscape(): Boolean {
         val rot = getSystemService(android.hardware.display.DisplayManager::class.java)
@@ -544,6 +584,8 @@ class AwakeService : LifecycleService() {
             (Build.VERSION.SDK_INT < 34 || fgTypes and ServiceInfo.FOREGROUND_SERVICE_TYPE_CAMERA != 0)
 
     private fun onFace(r: FaceResult) {
+        if (SystemClock.elapsedRealtime() < debugLooksUntil) Log.d(TAG, "calib: phone turn ${tilt.turnAngle?.toInt()}° tilt ${tilt.tilt}° edge ${tilt.downEdge}, " +
+            (if (r.found) "face +${r.headAngle}° roll ${r.roll.toInt()}°" else "no face") + ", screen rotation ${getSystemService(android.hardware.display.DisplayManager::class.java).getDisplay(android.view.Display.DEFAULT_DISPLAY)?.rotation}")
         val now = SystemClock.elapsedRealtime()
         if (lookStartedAt > 0) {
             looksToday++
@@ -596,6 +638,7 @@ class AwakeService : LifecycleService() {
             eyesOpen = r.eyesOpen
             // Only while Follow face is in effect (it starts fresh whenever it comes back into effect).
             if (faceModeWasOn) updateHead(cameraToScreen(r.headAngle), r.headSure, now)
+            if (faceModeWasOn) checkHeadWithPhone(r, now)
             if (r.eyesOpen || !settings.requireEyesOpen) { lastFaceAt = now; lastFaceWall = System.currentTimeMillis(); faceSeenUntil = now + graceMsNow() }
             lastTooDarkAt = 0
         } else {
@@ -894,6 +937,18 @@ class AwakeService : LifecycleService() {
         // Follow face with gravity in charge while upright: the camera only matters lying flat (held above you).
         val gravityRules = rotationMode == RotationMode.FACE && !s.faceBeatsGravity && uprightGravityAngle() != null
         val lookForRotation = rotationMode == RotationMode.FACE && !pocketed && !gravityRules && !handsOff
+        // The phone is starting to turn away from the way the screen faces: look now, before Android's auto-rotate
+        // acts (it turns at about 45–60°). If your head is turning with the phone (lying down), the look locks the
+        // screen in time and nothing flips; sitting up, it changes nothing.
+        if (lookForRotation && screenOn) {
+            val turn = tilt.turnAngle
+            val shown = displayRotation()
+            if (turn != null && shown != null) {
+                val away = kotlin.math.abs(angleBetween(turn, shown * 90f))
+                if (away > EARLY_LOOK_DEG && !earlyLooked) { earlyLooked = true; lastLookAt = 0 }
+                else if (away < EARLY_LOOK_DEG - 10) earlyLooked = false
+            }
+        }
         // Just laid flat (or above you): gravity can't tell any more, so look right away.
         if (wasGravityRules && !gravityRules && lookForRotation) { lastLookAt = 0; steadyLooks = 0 }
         wasGravityRules = gravityRules
@@ -933,7 +988,10 @@ class AwakeService : LifecycleService() {
         var dueAt = minOf(presenceDue, rotationDue, asleepDue)
         // The camera couldn't be opened last time (busy, or not allowed yet): wait a bit before trying again.
         if (lastNoFramesAt > 0) dueAt = maxOf(dueAt, lastNoFramesAt + 15_000)
-        val looking = lookForAwake || lookForRotation || lookForAsleep
+        // Calibration recording (automation "debug_looks"): a look every second.
+        val debugLooks = now < debugLooksUntil
+        if (debugLooks) dueAt = minOf(dueAt, lastLookAt + 1_000)
+        val looking = lookForAwake || lookForRotation || lookForAsleep || debugLooks
         // Too dark by the light sensor: only the sleep check still tries (two black frames end it at once).
         val darkBlocks = luxDark && !lookForAsleep
         if (screenOn && cameraOk && !darkBlocks && looking && !face.isLooking && now >= dueAt) {
@@ -957,8 +1015,9 @@ class AwakeService : LifecycleService() {
         // Follow face is auto-rotate, except while your eyes are turned with the phone (lying on your side, or on your
         // back with it above you): then it holds the screen the way your eyes are. Only a look since the phone last
         // turned counts, so turning the phone always rotates at once, like auto-rotate (and YouTube can go full screen).
-        val eyesHold = rotationMode == RotationMode.FACE && headAngle != null && headConfirmedAt > tilt.lastTurnAt &&
-            (edge == null || edge * 90 != headAngle)
+        // While your head is turned with the phone it holds even mid-turn, before Android's auto-rotate can act.
+        val eyesHold = rotationMode == RotationMode.FACE && headAngle != null && (headWithPhone ||
+            (headConfirmedAt > tilt.lastTurnAt && (edge == null || edge * 90 != headAngle)))
         val orientation = when (rotationMode) {
             RotationMode.SYSTEM -> ActivityInfo.SCREEN_ORIENTATION_UNSPECIFIED
             RotationMode.AUTO -> ActivityInfo.SCREEN_ORIENTATION_FULL_SENSOR

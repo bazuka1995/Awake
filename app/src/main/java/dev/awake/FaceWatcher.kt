@@ -41,6 +41,8 @@ data class FaceResult(
     val eyesChecked: Boolean = false,
     /** The camera delivered no picture at all in time (another app has it, or it isn't allowed right now). */
     val noFrames: Boolean = false,
+    /** The face's own tilt in the picture (ML Kit's roll), degrees. */
+    val roll: Float = 0f,
 )
 
 /**
@@ -238,7 +240,8 @@ class FaceWatcher(private val context: Context, private val onResult: (FaceResul
                 // The detector also finds faces tilted up to ~45°, so a head halfway between two directions can match
                 // either. Its own tilt estimate says how far off it is; past [SURE_ROLL] the direction is a guess.
                 val sure = abs(face.headEulerAngleZ) < SURE_ROLL
-                val result = FaceResult(true, eyesOpen, extra, brightness = brightest, headSure = sure, eyesChecked = eyes.isNotEmpty())
+                val result = FaceResult(true, eyesOpen, extra, brightness = brightest, headSure = sure, eyesChecked = eyes.isNotEmpty(),
+                    roll = face.headEulerAngleZ)
                 // Eyes read as closed (a blink, or looking down at a phone lying flat): try the look's other frames for
                 // an open reading before saying so. Falling asleep still gets "closed" when every frame agrees.
                 if (!eyesOpen && !lastFrame) { closedResult = result; return }
