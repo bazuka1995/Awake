@@ -425,6 +425,7 @@ class AwakeService : LifecycleService() {
     /** Displays whose natural (rotation 0) orientation is landscape, e.g. tablets: portrait is rotation 270 there. */
     /** Since when the app in front has held the screen in another direction than Follow face wants (0 = it hasn't). */
     private var appHeldSince = 0L
+    private var lastHeldLog = -1
 
     /**
      * Follow face's rotation lock, [want] in Surface.ROTATION_* units. An app that sets its own direction (YouTube full
@@ -436,8 +437,20 @@ class AwakeService : LifecycleService() {
         val shown = getSystemService(android.hardware.display.DisplayManager::class.java)
             .getDisplay(android.view.Display.DEFAULT_DISPLAY)?.rotation
         val heldAway = shown != null && shown != want && edge == want
-        if (!heldAway) appHeldSince = 0 else if (appHeldSince == 0L) appHeldSince = now
-        return if (appHeldSince > 0 && now - appHeldSince > 1_500) ScreenController.AUTO_ROTATE else want
+        val handing = appHeldSince > 0 && now - appHeldSince > 1_500
+        if (shown != null && shown != want && screenOn && shown != lastHeldLog) {
+            // Diagnostics: what the screen shows against what Follow face wants, and whether gravity agrees.
+            EventLog.add(LogKind.ROTATE, "App holds the screen at ${shown * 90}°, Follow face wants ${want * 90}°, phone turned to " +
+                (edge?.let { "${it * 90}°" } ?: "?") + if (edge == want) "" else " (not handing over: gravity disagrees)")
+            lastHeldLog = shown
+        } else if (shown == want) lastHeldLog = -1
+        if (!heldAway) {
+            if (handing) EventLog.add(LogKind.ROTATE, "Screen now at ${(shown ?: 0) * 90}°: locking rotation again")
+            appHeldSince = 0
+        } else if (appHeldSince == 0L) appHeldSince = now
+        val nowHanding = appHeldSince > 0 && now - appHeldSince > 1_500
+        if (nowHanding && !handing) EventLog.add(LogKind.ROTATE, "Handing over to auto-rotate so the app can turn")
+        return if (nowHanding) ScreenController.AUTO_ROTATE else want
     }
 
     private fun naturalLandscape(): Boolean {
