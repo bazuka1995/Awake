@@ -672,10 +672,27 @@ fun AppSettingsScreen(s: Settings, status: Status, perms: Perms) = Page("Setting
     AutomationGroup(s)
     var history by remember { mutableStateOf(false) }
     if (history) HistorySheet { history = false }
-    SettingsGroup("History", listOf {
-        ActionRow("Why did my screen turn off?", "Every decision Awake made, newest first. Also opens from the status card.",
-            Icons.Rounded.History, { Icon(Icons.Rounded.ChevronRight, null) }) { history = true }
-    })
+    // Re-read the size whenever the switch changes or the screen is shown again.
+    var diagKb by remember(s.diagnostics) { mutableStateOf(dev.awake.Diag.sizeKb()) }
+    SettingsGroup("History", listOfNotNull(
+        {
+            ActionRow("Why did my screen turn off?", "Every decision Awake made, newest first. Also opens from the status card.",
+                Icons.Rounded.History, { Icon(Icons.Rounded.ChevronRight, null) }) { history = true }
+        },
+        {
+            SwitchRow("Record diagnostics", "Keep a detailed log of every camera look and how the phone was turned, " +
+                "to check a test later over USB. Stays on the phone, up to 2 MB" +
+                (if (diagKb > 0) " (${diagKb} KB recorded)" else ""),
+                s.diagnostics, { v -> SettingsStore.update { it.copy(diagnostics = v) } }, Icons.Rounded.BugReport)
+        },
+        if (diagKb > 0 && !s.diagnostics) {
+            {
+                ActionRow("Delete the diagnostics log", "${diagKb} KB", Icons.Rounded.Delete) {
+                    dev.awake.Diag.clear(); diagKb = 0
+                }
+            }
+        } else null,
+    ))
     SettingsGroup(null, listOf {
         ActionRow("Turn everything off", "Including app rules; your settings are kept for next time", Icons.Rounded.PowerSettingsNew) {
             SettingsStore.update { it.allOff() }

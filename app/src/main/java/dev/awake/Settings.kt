@@ -72,6 +72,8 @@ data class Settings(
     val automationToken: String = "",
     /** Broadcast dev.awake.STATE (what keeps the screen on, the app in front). Off: other apps can't listen in. */
     val stateBroadcast: Boolean = false,
+    /** Also write the detailed look-by-look log to a file, to read later over USB (see [Diag]). */
+    val diagnostics: Boolean = false,
 
     /** Per-app rules, by package name. */
     val appRules: Map<String, AppRule> = emptyMap(),
@@ -195,6 +197,7 @@ object SettingsStore {
             pocketDetection = sp.getBoolean("pocketDetection", d.pocketDetection),
             automationToken = sp.getString("automationToken", null) ?: newToken().also { sp.edit().putString("automationToken", it).apply() },
             stateBroadcast = sp.getBoolean("stateBroadcast", d.stateBroadcast),
+            diagnostics = sp.getBoolean("diagnostics", d.diagnostics),
             appRules = decodeRules(sp.getString("appRules", null)),
             presets = decodePresets(sp.getString("presets", null)),
             appRulesOn = sp.getBoolean("appRulesOn", d.appRulesOn),
@@ -222,6 +225,7 @@ object SettingsStore {
             lat = sp.getString("lat", null)?.toDoubleOrNull(),
             lon = sp.getString("lon", null)?.toDoubleOrNull(),
         )
+        Diag.init(context, state.value.diagnostics)
     }
 
     @Synchronized
@@ -252,6 +256,7 @@ object SettingsStore {
             .putBoolean("pocketDetection", s.pocketDetection)
             .putString("automationToken", s.automationToken)
             .putBoolean("stateBroadcast", s.stateBroadcast)
+            .putBoolean("diagnostics", s.diagnostics)
             .putString("appRules", encodeRules(s.appRules))
             .putString("presets", encodePresets(s.presets))
             .putBoolean("appRulesOn", s.appRulesOn)
@@ -280,6 +285,7 @@ object SettingsStore {
             .putString("lon", s.lon?.toString())
             .apply()
         state.value = s
+        if (s.diagnostics != Diag.on) Diag.setOn(s.diagnostics)
     }
 
     /** Turns manual keep-on on or off, starting its timer if one is set. */

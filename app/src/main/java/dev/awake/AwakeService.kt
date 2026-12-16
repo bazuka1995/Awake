@@ -378,10 +378,10 @@ class AwakeService : LifecycleService() {
      * and the phone was actually turned recently: one odd reading while you hold it still can't flip the screen.
      */
     private fun updateHead(h: Int, sure: Boolean, now: Long) {
-        Log.d(TAG, "head look: face $h° sure=$sure, eyes were $headAngle, pending $pendingHead x$pendingCount, phone edge ${tilt.downEdge}, turned ${now - tilt.lastTurnAt} ms ago")
+        Diag.d(TAG, "head look: face $h° sure=$sure, eyes were $headAngle, pending $pendingHead x$pendingCount, phone edge ${tilt.downEdge}, turned ${now - tilt.lastTurnAt} ms ago")
         // Head tilted about halfway between two directions: the face counts as seen, but says nothing about rotation.
         if (!sure) {
-            Log.d(TAG, "face direction unclear (tilted ~45°): ignored for rotation")
+            Diag.d(TAG, "face direction unclear (tilted ~45°): ignored for rotation")
             // Nothing new to follow: back off like a steady look, unless a turn is being confirmed right now.
             if (pendingHead == null && now - tilt.lastTurnAt >= TURN_WINDOW_MS) steadyLooks++
             return
@@ -392,7 +392,7 @@ class AwakeService : LifecycleService() {
         val disagrees = gravity != null && h != gravity
         if (disagrees && !settings.faceBeatsGravity) {
             pendingHead = null; pendingCount = 0; steadyLooks++
-            Log.d(TAG, "face says $h, gravity says $gravity: going with gravity")
+            Diag.d(TAG, "face says $h, gravity says $gravity: going with gravity")
             return
         }
         headSeenAt = now
@@ -409,7 +409,7 @@ class AwakeService : LifecycleService() {
                 if (pendingCount >= needed && (turned || current == null)) {
                     headAngle = h; pendingHead = null; pendingCount = 0; steadyLooks = 0; headConfirmedAt = now
                 } else if (pendingCount >= needed) {
-                    Log.d(TAG, "face says $h but the phone hasn't turned: staying at $current")
+                    Diag.d(TAG, "face says $h but the phone hasn't turned: staying at $current")
                     steadyLooks++ // stays pending (a turn can still confirm it) but checks at the normal pace again
                 }
             }
@@ -584,7 +584,7 @@ class AwakeService : LifecycleService() {
             (Build.VERSION.SDK_INT < 34 || fgTypes and ServiceInfo.FOREGROUND_SERVICE_TYPE_CAMERA != 0)
 
     private fun onFace(r: FaceResult) {
-        if (SystemClock.elapsedRealtime() < debugLooksUntil) Log.d(TAG, "calib: phone turn ${tilt.turnAngle?.toInt()}° tilt ${tilt.tilt}° edge ${tilt.downEdge}, " +
+        if (Diag.on || SystemClock.elapsedRealtime() < debugLooksUntil) Diag.d(TAG, "calib: phone turn ${tilt.turnAngle?.toInt()}° tilt ${tilt.tilt}° edge ${tilt.downEdge}, " +
             (if (r.found) "face +${r.headAngle}° roll ${r.roll.toInt()}°" else "no face") + ", screen rotation ${getSystemService(android.hardware.display.DisplayManager::class.java).getDisplay(android.view.Display.DEFAULT_DISPLAY)?.rotation}")
         val now = SystemClock.elapsedRealtime()
         if (lookStartedAt > 0) {
@@ -838,7 +838,7 @@ class AwakeService : LifecycleService() {
         // charging overnight isn't news): what holds it on is logged afresh when the screen comes on.
         if (!screenOn) lastReasons = emptyList()
         else if (reasons != lastReasons) {
-            Log.d(TAG, "reasons=$reasons app=$pkg rotation=$rotationMode tilt=$t resting=$resting lux=$lux dark=$dark")
+            Diag.d(TAG, "reasons=$reasons app=$pkg rotation=$rotationMode tilt=$t resting=$resting lux=$lux dark=$dark")
             val prev = lastReasons.orEmpty()
             // Looking, Touching, Dark in hand and You looked all mean "you're using it": one taking over from another
             // isn't news (and its "ended" reason would be misleading).

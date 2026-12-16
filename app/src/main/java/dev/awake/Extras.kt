@@ -172,6 +172,51 @@ enum class LogKind { ON, OFF, WARN, ROTATE, APP, SLEEP, SCHEDULE, INFO }
 /** [id]: for the History list only, so rows keep their place as entries arrive; not saved. */
 data class LogEntry(val at: Long, val kind: LogKind, val text: String, val id: Long = logIds.getAndIncrement())
 
+/**
+ * Diagnostics: the detailed look-by-look lines (what the camera saw, how the phone was turned, what Awake decided).
+ * They always go to Android's debug log, which is small and soon overwritten; with the setting on they are also kept
+ * in files/diagnostics.txt, so a test away from the computer can be read later over USB
+ * (adb shell run-as dev.awake cat files/diagnostics.txt). Two files of up to 1 MB: the older one is dropped.
+ */
+object Diag {
+    @Volatile var on = false
+        private set
+    private var dir: java.io.File? = null
+    private val writer = java.util.concurrent.Executors.newSingleThreadExecutor()
+    // Only used on the writer thread.
+    private val time = java.text.SimpleDateFormat("MM-dd HH:mm:ss.SSS", java.util.Locale.US)
+
+    fun init(c: Context, enabled: Boolean) {
+        dir = c.applicationContext.filesDir
+        on = enabled
+    }
+
+    fun setOn(enabled: Boolean) {
+        if (enabled) { on = true; d("Awake", "=== diagnostics on") } else { d("Awake", "=== diagnostics off"); on = false }
+    }
+
+    fun d(tag: String, msg: String) {
+        android.util.Log.d(tag, msg)
+        if (!on) return
+        val d = dir ?: return
+        val t = System.currentTimeMillis()
+        writer.execute {
+            runCatching {
+                val f = java.io.File(d, "diagnostics.txt")
+                if (f.length() > 1_000_000) f.renameTo(java.io.File(d, "diagnostics.old.txt"))
+                f.appendText("${time.format(java.util.Date(t))} $tag: $msg\n")
+            }
+        }
+    }
+
+    /** Size of what's recorded, in KB. */
+    fun sizeKb(): Long = dir?.let { (java.io.File(it, "diagnostics.txt").length() + java.io.File(it, "diagnostics.old.txt").length()) / 1024 } ?: 0
+
+    fun clear() {
+        writer.execute { dir?.let { java.io.File(it, "diagnostics.txt").delete(); java.io.File(it, "diagnostics.old.txt").delete() } }
+    }
+}
+
 private val logIds = java.util.concurrent.atomic.AtomicLong()
 
 /** "Why did my screen turn off?": the last few hundred decisions, kept across restarts. */
@@ -203,6 +248,7 @@ object EventLog {
 
     fun add(kind: LogKind, text: String) {
         entries.value = (listOf(LogEntry(System.currentTimeMillis(), kind, text)) + entries.value).take(MAX)
+        if (Diag.on) Diag.d("History", text)
         // At most 10 s after the first unsaved entry (a steady trickle can't keep putting it off).
         if (!savePending) { savePending = true; saver.postDelayed(saveSoon, 10_000) }
     }

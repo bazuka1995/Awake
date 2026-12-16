@@ -32,6 +32,7 @@ Each tab starts with a status card and a "Right now" card that shows what that s
   - *Battery guard*: pauses camera checks when the battery is low.
   - *Heat protection* (always on): when the phone gets warm Awake checks the camera half as often, when hot it stops using the camera, and when very hot it lets the screen sleep (except Caffeinate). The history says what was probably warming it (charging, many camera checks, the screen kept on a long time).
   - *MacroDroid / Tasker* commands, the history, and "turn everything off".
+  - *Record diagnostics* (under History): keeps a detailed log of every camera look and how the phone was turned in a file on the phone (up to 2 MB), to read later over USB with `adb shell run-as dev.awake cat files/diagnostics.txt`. History entries are copied into it too, for context.
 
 All the rules work together: the screen stays on if any one of them says so.
 

@@ -121,7 +121,7 @@ class FaceWatcher(private val context: Context, private val onResult: (FaceResul
                 p.unbindAll()
                 val cam = p.bindToLifecycle(this, CameraSelector.DEFAULT_FRONT_CAMERA, analysis)
                 // Foldables have a front camera on each screen: note which one this is, to check it faces you unfolded.
-                Log.d(TAG, "camera " + cameraId(cam.cameraInfo) + " of " + p.availableCameraInfos.count { it.lensFacing == CameraSelector.LENS_FACING_FRONT } + " front")
+                Diag.d(TAG, "camera " + cameraId(cam.cameraInfo) + " of " + p.availableCameraInfos.count { it.lensFacing == CameraSelector.LENS_FACING_FRONT } + " front")
                 bound = true
                 then()
             } catch (e: Exception) {
@@ -234,7 +234,7 @@ class FaceWatcher(private val context: Context, private val onResult: (FaceResul
                 // The camera sees you mirrored, so a face that needed turning by `extra`
                 // clockwise in the camera image has its head pointing `extra` clockwise on the screen.
                 val sizePct = face.boundingBox.width() * 100 / maxOf(1, image.width)
-                Log.d(TAG, "face at +$extra° (camera $base°), size $sizePct%, eyes open $eyesOpen " +
+                Diag.d(TAG, "face at +$extra° (camera $base°), size $sizePct%, eyes open $eyesOpen " +
                     "(${eyes.joinToString("/") { "%.2f".format(it) }}), roll ${face.headEulerAngleZ.toInt()}°, " +
                     "pitch ${face.headEulerAngleX.toInt()}°, yaw ${face.headEulerAngleY.toInt()}°, brightness $brightest")
                 // The detector also finds faces tilted up to ~45°, so a head halfway between two directions can match
@@ -250,7 +250,7 @@ class FaceWatcher(private val context: Context, private val onResult: (FaceResul
             }
             if (lastFrame) {
                 closedResult?.let { finish(it); return }
-                Log.d(TAG, "no face, brightest frame $brightest, $washedFrames washed out")
+                Diag.d(TAG, "no face, brightest frame $brightest, $washedFrames washed out")
                 finish(FaceResult(false, false, lastExtra, tooDark = brightest < DARK_LUMA, brightness = brightest))
             }
         } catch (e: Exception) {
