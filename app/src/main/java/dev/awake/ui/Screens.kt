@@ -512,13 +512,12 @@ fun HandScreen(s: Settings, status: Status) = Page("Hand presence", status, hand
 
 @Composable
 fun RotateScreen(s: Settings, status: Status, perms: Perms) = Page("Rotate", status, rotateLines(s, status)) {
-    if ((s.rotation != RotationMode.SYSTEM || (s.unfoldedRotation ?: RotationMode.SYSTEM) != RotationMode.SYSTEM) && !perms.writeSettings) {
-        NoteCard("For rotation control on the inner (unfolded) screen, allow \"Modify system settings\" in the Settings tab. " +
-            "Android ignores apps' rotation requests on large screens, but still obeys the rotation lock, which Awake then sets for you.")
-    }
-    if (!perms.overlay && s.rotation != RotationMode.SYSTEM) {
-        NoteCard("Rotation control needs \"Display over other apps\". Turn it on in the Settings tab.")
-    }
+    NoteCard("For rotation control on the inner (unfolded) screen, allow \"Modify system settings\" in the Settings tab. " +
+        "Android ignores apps' rotation requests on large screens, but still obeys the rotation lock, which Awake then sets for you.",
+        visible = (s.rotation != RotationMode.SYSTEM || (s.unfoldedRotation ?: RotationMode.SYSTEM) != RotationMode.SYSTEM) &&
+            !perms.writeSettings)
+    NoteCard("Rotation control needs \"Display over other apps\". Turn it on in the Settings tab.",
+        visible = !perms.overlay && s.rotation != RotationMode.SYSTEM)
     SettingsGroup("Screen rotation", listOf {
         Column(Modifier.padding(16.dp)) {
             ChoiceGroup(
@@ -549,7 +548,7 @@ fun RotateScreen(s: Settings, status: Status, perms: Perms) = Page("Rotate", sta
         s.rotation == f || s.unfoldedRotation == f || s.appRules.values.any { it.rotation == f } ||
             s.presets.any { it.rule.rotation == f } || s.schedules.any { it.changes.rotation == f }
     }
-    if (usesFace) SettingsGroup("Follow face", listOf({
+    SettingsGroup("Follow face", visible = usesFace, rows = listOf({
         var n by remember(s.rotationConfirmLooks) { mutableFloatStateOf(s.rotationConfirmLooks.toFloat()) }
         val looks = n.roundToInt()
         ControlRow("Checks before turning", if (looks == 1) "1 look" else "$looks looks",
@@ -573,7 +572,7 @@ fun RotateScreen(s: Settings, status: Status, perms: Perms) = Page("Rotate", sta
         (s.unfoldedRotation ?: RotationMode.SYSTEM) != RotationMode.SYSTEM ||
         s.appRules.values.any { it.rotation != null } || s.presets.any { it.rule.rotation != null } ||
         s.schedules.any { it.changes.rotation != null }
-    if (controlsRotation) SettingsGroup("When you rotate yourself", listOf {
+    SettingsGroup("When you rotate yourself", visible = controlsRotation, rows = listOf {
         var min by remember(s.rotationPauseMin) { mutableFloatStateOf(s.rotationPauseMin.toFloat()) }
         ControlRow("Leave it to you for", "${min.roundToInt()} min",
             "Tap auto-rotate in Quick Settings or the rotate button, and Awake stops changing rotation for this long",

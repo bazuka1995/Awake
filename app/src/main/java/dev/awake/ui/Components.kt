@@ -2,6 +2,10 @@ package dev.awake.ui
 
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.animateContentSize
+import androidx.compose.animation.expandVertically
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.shrinkVertically
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -39,7 +43,7 @@ fun groupShape(index: Int, count: Int) = RoundedCornerShape(
 
 /** A titled group; each child gets its own rounded card, spaced 2 dp apart. */
 @Composable
-fun SettingsGroup(title: String?, rows: List<@Composable () -> Unit>) {
+fun SettingsGroup(title: String?, rows: List<@Composable () -> Unit>, visible: Boolean = true) = Reveal(visible) {
     // Every group starts the same distance below whatever is above it; a title sits in that gap.
     // Grows and shrinks smoothly when rows appear or go (a switch that shows or hides the settings under it).
     Column(Modifier.padding(horizontal = 16.dp).padding(top = GroupGap).animateContentSize()) {
@@ -167,10 +171,19 @@ fun <T> ChoiceGroup(options: List<Pair<T, String>>, selected: T, onSelect: (T) -
     }
 }
 
+/**
+ * Something a switch elsewhere shows or hides (a whole group, a note, a list): it slides open and closed like the
+ * panels and rows do, rather than popping in and out.
+ */
+@Composable
+fun Reveal(visible: Boolean, content: @Composable () -> Unit) {
+    AnimatedVisibility(visible, enter = expandVertically() + fadeIn(), exit = shrinkVertically() + fadeOut()) { content() }
+}
+
 /** A highlighted line of text, e.g. a missing permission. */
 @Composable
-fun NoteCard(text: String, modifier: Modifier = Modifier) {
-    AnimatedVisibility(text.isNotEmpty()) {
+fun NoteCard(text: String, modifier: Modifier = Modifier, visible: Boolean = text.isNotEmpty()) {
+    Reveal(visible) {
         Surface(
             color = MaterialTheme.colorScheme.tertiaryContainer,
             contentColor = MaterialTheme.colorScheme.onTertiaryContainer,

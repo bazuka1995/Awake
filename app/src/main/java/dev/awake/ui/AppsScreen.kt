@@ -108,16 +108,15 @@ fun AppsScreen(s: Settings, status: Status, perms: Perms) = Page("Apps", status,
         if (rule.rotation == RotationMode.FACE && was?.rotation != RotationMode.FACE) perms.askCamera(then) else then()
     }
 
-    if (!perms.usageAccess) {
-        NoteCard("App rules need \"Usage access\" to know which app is open. Tap Allow in the Settings tab.")
-    }
+    NoteCard("App rules need \"Usage access\" to know which app is open. Tap Allow in the Settings tab.",
+        visible = !perms.usageAccess)
     SettingsGroup(null, listOf {
         SwitchRow("App rules", "While one of these apps is open, its rule wins. Leaving the app puts things back.",
             s.appRulesOn, { v -> SettingsStore.update { it.copy(appRulesOn = v) } }, Icons.Rounded.Apps)
     })
 
     // ----- Presets -----
-    if (s.appRulesOn) SettingsGroup("Presets", buildList {
+    SettingsGroup("Presets", visible = s.appRulesOn, rows = buildList {
         s.presets.forEach { p ->
             add {
                 Surface(onClick = { editingPreset = p.id }, color = Color.Transparent) {
@@ -168,7 +167,7 @@ fun AppsScreen(s: Settings, status: Status, perms: Perms) = Page("Apps", status,
 
     // ----- Single apps -----
     val rules = s.appRules.entries.sortedBy { labelOf(context, it.key).lowercase() }
-    if (s.appRulesOn) SettingsGroup("Single apps", buildList {
+    SettingsGroup("Single apps", visible = s.appRulesOn, rows = buildList {
         rules.forEach { (pkg, rule) ->
             add {
                 Surface(onClick = { editingApp = pkg }, color = Color.Transparent) {

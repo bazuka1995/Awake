@@ -30,10 +30,14 @@ fun SchedulesScreen(s: Settings, status: Status, perms: Perms) = Page("Schedules
         SwitchRow("Schedules", "Change settings at certain times: from a time, sunrise or sunset, until a time or until you fall asleep",
             s.schedulesOn, { v -> SettingsStore.update { it.copy(schedulesOn = v) } }, Icons.Rounded.Event)
     })
-    if (s.schedulesOn) s.schedules.forEach { sc ->
-        ScheduleFlow(sc, active = sc.id in status.activeScheduleIds, masterOn = s.schedulesOn, perms) { editing = sc }
+    Reveal(s.schedulesOn) {
+        Column {
+            s.schedules.forEach { sc ->
+                ScheduleFlow(sc, active = sc.id in status.activeScheduleIds, masterOn = s.schedulesOn, perms) { editing = sc }
+            }
+        }
     }
-    if (s.schedulesOn) SettingsGroup(null, listOf {
+    SettingsGroup(null, visible = s.schedulesOn, rows = listOf {
         ActionRow("New schedule", "Starts as a bedtime example you can change", Icons.Rounded.Add) { editing = newSchedule() }
     })
     editing?.let { sc -> ScheduleSheet(sc, s, perms, onDismiss = { editing = null }) }
