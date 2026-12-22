@@ -12,9 +12,9 @@ import androidx.work.OneTimeWorkRequestBuilder
 import androidx.work.PeriodicWorkRequestBuilder
 import androidx.work.WorkManager
 import androidx.work.WorkerParameters
-import com.google.android.gms.auth.GoogleAuthUtil
 import com.google.android.gms.auth.api.identity.AuthorizationRequest
 import com.google.android.gms.auth.api.identity.AuthorizationResult
+import com.google.android.gms.auth.api.identity.ClearTokenRequest
 import com.google.android.gms.auth.api.identity.Identity
 import com.google.android.gms.common.api.Scope
 import com.google.android.gms.tasks.Tasks
@@ -139,7 +139,7 @@ object DriveBackup {
             runCatching { token(context) }.getOrNull()?.let { t ->
                 runCatching { http("POST", "https://oauth2.googleapis.com/revoke?token=" + URLEncoder.encode(t, "UTF-8"), null) }
                 // Also from Google Play services' cache, or signing in again soon would get the revoked token back.
-                runCatching { GoogleAuthUtil.clearToken(context, t) }
+                forget(context, t)
             }
         }
         SettingsStore.update { it.copy(driveAccount = "") } // (stops the scheduled backups, through start())
@@ -187,8 +187,16 @@ object DriveBackup {
     private fun <T> withToken(context: Context, block: (String) -> T): T {
         val t = token(context)
         return try { block(t) } catch (_: NeedsSignIn) {
-            runCatching { GoogleAuthUtil.clearToken(context, t) }
+            forget(context, t)
             block(token(context))
+        }
+    }
+
+    /** Drops [t] from Google Play services' cache, so the next [token] is a fresh one. Not on the main thread. */
+    private fun forget(context: Context, t: String) {
+        runCatching {
+            val request = ClearTokenRequest.builder().setToken(t).build()
+            Tasks.await(Identity.getAuthorizationClient(context).clearToken(request), 30, TimeUnit.SECONDS)
         }
     }
 

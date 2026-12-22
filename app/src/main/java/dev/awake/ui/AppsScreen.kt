@@ -31,6 +31,7 @@ import dev.awake.BuiltInPresets
 import dev.awake.Preset
 import dev.awake.RotationMode
 import dev.awake.Settings
+import dev.awake.StatusNote
 import dev.awake.SettingsStore
 import dev.awake.Status
 import kotlinx.coroutines.Dispatchers
@@ -110,9 +111,9 @@ fun AppsScreen(s: Settings, status: Status, perms: Perms) = Page("Apps", status,
         if (rule.rotation == RotationMode.FACE && was?.rotation != RotationMode.FACE) perms.askCamera(then) else then()
     }
 
-    // Unless the status card above already says so (the running service notes it there while rules are live).
+    // Unless the status card above already says so (it shows one note at a time, so only when it's this one).
     NoteCard("App rules need \"Usage access\" to know which app is open. Tap Allow in the Settings tab.",
-        visible = !perms.usageAccess && status.note == null)
+        visible = !perms.usageAccess && status.note != StatusNote.USAGE)
     SettingsGroup(null, listOf {
         SwitchRow("App rules", "While one of these apps is open, its rule wins. Leaving the app puts things back.",
             s.appRulesOn, { v -> SettingsStore.update { it.copy(appRulesOn = v) } }, Icons.Rounded.Apps)

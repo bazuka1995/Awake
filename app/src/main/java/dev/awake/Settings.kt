@@ -480,6 +480,12 @@ val BuiltInPresets = listOf(
     ),
 )
 
+/** Status-card notes that a tab also explains: the tab leaves its own out while the card shows the same one. */
+object StatusNote {
+    const val OVERLAY = "Allow \"Display over other apps\" for rotation control."
+    const val USAGE = "Allow \"Usage access\" in Settings so app rules know which app is open."
+}
+
 /** Live readings published by the service for the UI. */
 data class Status(
     val running: Boolean = false,

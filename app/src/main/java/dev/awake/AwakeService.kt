@@ -152,9 +152,21 @@ class AwakeService : LifecycleService() {
     private var releasedAt = 0L
     /** The last look got no picture at all (camera busy or not allowed): don't retry for a while. */
     private var lastNoFramesAt = 0L
-    /** No-picture looks in a row: the wait before the next try doubles, 15 s up to 4 min. */
+    /**
+     * No-picture looks in a row: the wait before the next try doubles, 15 s up to a minute. The screen coming on, or
+     * another app letting go of a camera ([cameraFreed]), tries again at once.
+     */
     private var noFramesStreak = 0
-    private fun noFramesWaitMs() = 15_000L shl (noFramesStreak - 1).coerceIn(0, 4)
+    private fun noFramesWaitMs() = 15_000L shl (noFramesStreak - 1).coerceIn(0, 2)
+    /** A camera came free (a video call ended): after a look that got no picture, look again now instead of waiting. */
+    private val cameraFreed = object : android.hardware.camera2.CameraManager.AvailabilityCallback() {
+        override fun onCameraAvailable(cameraId: String) {
+            // Awake closing the camera after its own look lands here too, just after the result: that one doesn't count.
+            if (lastNoFramesAt > 0 && SystemClock.elapsedRealtime() - lastNoFramesAt > 2_000) {
+                lastNoFramesAt = 0; noFramesStreak = 0; lastLookAt = 0
+            }
+        }
+    }
     /** When the screen last came on: the sensors need a moment before a look can know it's dark or upright. */
     private var screenOnAt = 0L
     /** The light sensor says it's too dark for the camera (with a little hysteresis, see evaluate). */
@@ -253,6 +265,9 @@ class AwakeService : LifecycleService() {
                     if (!screenOn) {
                         EventLog.add(LogKind.INFO, "Screen turned on"); lastOffWhy = ""; missedLooks = 0
                         screenOnAt = SystemClock.elapsedRealtime()
+                        // Whatever held the camera (a call) may be done by now: the first look goes at once.
+                        lastNoFramesAt = 0; noFramesStreak = 0
+                        apps.screenOn()
                         Island.forget() // the pills go again, in case the Island lost them meanwhile
                     }
                     screenOn = true; lastLookAt = 0; lastTouchAt = SystemClock.elapsedRealtime()
@@ -313,6 +328,7 @@ class AwakeService : LifecycleService() {
         if (fgRefused) return // stopping: onDestroy undoes the little set up so far
         // A fold or unfold is a change from this, not the first configuration change of any kind.
         lastUnfolded = unfolded
+        getSystemService(android.hardware.camera2.CameraManager::class.java).registerAvailabilityCallback(cameraFreed, handler)
 
         val filter = IntentFilter().apply {
             addAction(Intent.ACTION_SCREEN_OFF)
@@ -372,6 +388,7 @@ class AwakeService : LifecycleService() {
         EventLog.flush()
         runCatching { unregisterReceiver(receiver) }
         runCatching { unregisterReceiver(islandTaps) }
+        runCatching { getSystemService(android.hardware.camera2.CameraManager::class.java).unregisterAvailabilityCallback(cameraFreed) }
         contentResolver.unregisterContentObserver(timeoutObserver)
         if (Build.VERSION.SDK_INT >= 29) runCatching { getSystemService(PowerManager::class.java).removeThermalStatusListener(thermalListener) }
         tilt.stop()
@@ -1136,8 +1153,8 @@ class AwakeService : LifecycleService() {
         val timerLeft = if (base.keepOn && base.timerEndsAt > 0)
             ((base.timerEndsAt - System.currentTimeMillis()) / 1000).toInt().coerceAtLeast(0) else null
         val note = when {
-            !screen.canOverlay && rotationMode != RotationMode.SYSTEM -> "Allow \"Display over other apps\" for rotation control."
-            rulesLive && !apps.permitted -> "Allow \"Usage access\" in Settings so app rules know which app is open."
+            !screen.canOverlay && rotationMode != RotationMode.SYSTEM -> StatusNote.OVERLAY
+            rulesLive && !apps.permitted -> StatusNote.USAGE
             s.needsCamera && !hasCameraPermission -> "Camera permission is needed for face features."
             // Camera trouble only matters while a face feature wants it (not after they're switched off, nor for Dim
             // first's single look, which just dims without it).

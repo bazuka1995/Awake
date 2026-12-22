@@ -38,7 +38,8 @@
 
     <!-- backupInForeground: Awake's service runs all day, and Android otherwise skips the phone's Google backup of an app
          that's in the foreground. The backup stops Awake for a moment (idle and charging, usually overnight); its sticky
-         service is back about two seconds later. -->
+         service is back about two seconds later, camera access included (checked on Android 17: Android restarts it with
+         the access it had, it isn't a fresh start from the background). -->
     <application
         android:name=".AwakeApp"
         android:allowBackup="true"

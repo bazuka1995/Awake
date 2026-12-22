@@ -38,12 +38,21 @@ class ForegroundApp(private val context: Context) {
 
     /**
      * The screen went off: polling stops until it's on and unlocked again, and the next poll shouldn't read the whole
-     * night's events in one go. Every activity pauses now and logs a fresh resume on unlock, so nothing is missed.
+     * night's events in one go. Every activity pauses now and logs a fresh resume when it shows again: on unlock, or
+     * as the screen comes on for one shown over the lock screen ([screenOn]).
      */
     fun reset() {
         activities.clear()
         since = 0L
         lookBack = 10 * 60_000L
+    }
+
+    /**
+     * The screen came on: the first poll, after unlocking, reads from here. An app shown over the lock screen (navigation,
+     * a call) resumed just now and stays resumed through the unlock, however long that takes.
+     */
+    fun screenOn() {
+        if (since == 0L) since = System.currentTimeMillis() - 5_000
     }
 
     fun poll(): String? {

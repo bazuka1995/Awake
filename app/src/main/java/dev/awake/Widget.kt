@@ -46,8 +46,10 @@ import androidx.glance.text.Text
 import androidx.glance.text.TextStyle
 import androidx.glance.unit.ColorProvider
 import androidx.compose.ui.unit.DpSize
+import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.distinctUntilChanged
+import kotlinx.coroutines.flow.update
 import java.text.DateFormat
 import java.util.Date
 
@@ -63,7 +65,8 @@ class AwakeWidget : GlanceAppWidget() {
     override suspend fun provideGlance(context: Context, id: GlanceId) {
         SettingsStore.init(context)
         // Only what the widget shows, so it redraws when that changes and not every second with the sensors.
-        val model = combine(SettingsStore.flow, StatusStore.flow) { s, st -> widgetModel(context, s, st) }.distinctUntilChanged()
+        // ([refresh] also re-reads what isn't in them, the camera permission, while this session is still running.)
+        val model = combine(SettingsStore.flow, StatusStore.flow, nudge) { s, st, _ -> widgetModel(context, s, st) }.distinctUntilChanged()
         val initial = widgetModel(context, SettingsStore.value, StatusStore.flow.value)
         provideContent {
             val m by model.collectAsState(initial)
@@ -72,7 +75,8 @@ class AwakeWidget : GlanceAppWidget() {
     }
 
     companion object {
-        suspend fun refresh(context: Context) = runCatching { AwakeWidget().updateAll(context) }
+        private val nudge = MutableStateFlow(0)
+        suspend fun refresh(context: Context) = runCatching { nudge.update { it + 1 }; AwakeWidget().updateAll(context) }
     }
 }
 

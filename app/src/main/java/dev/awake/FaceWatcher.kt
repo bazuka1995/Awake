@@ -25,6 +25,7 @@ import com.google.mlkit.vision.face.FaceDetection
 import com.google.mlkit.vision.face.FaceDetectorOptions
 import java.util.concurrent.Executors
 import java.util.concurrent.TimeUnit
+import java.util.concurrent.TimeoutException
 import java.util.concurrent.atomic.AtomicInteger
 
 data class FaceResult(
@@ -208,6 +209,7 @@ class FaceWatcher(private val context: Context, private val onResult: (FaceResul
 
     @OptIn(ExperimentalGetImage::class)
     private fun analyze(proxy: ImageProxy) {
+        var closeLater = false
         try {
             val gen = active.get() // the look this frame belongs to
             if (gen == 0) return
@@ -241,7 +243,13 @@ class FaceWatcher(private val context: Context, private val onResult: (FaceResul
             for (extra in order) {
                 val image = InputImage.fromMediaImage(media, (base + extra) % 360)
                 // Bounded: a detector call that never returns would otherwise hold up every later frame and look.
-                val faces = Tasks.await(detector.process(image), 2, TimeUnit.SECONDS)
+                val task = detector.process(image)
+                val faces = try { Tasks.await(task, 2, TimeUnit.SECONDS) } catch (e: TimeoutException) {
+                    // It may still be reading the picture: close it once the detector is done, not underneath it.
+                    closeLater = true
+                    task.addOnCompleteListener { proxy.close() }
+                    throw e
+                }
                 val face = faces.maxByOrNull { it.boundingBox.width() * it.boundingBox.height() } ?: continue
                 lastExtra = extra
                 val eyes = listOfNotNull(face.leftEyeOpenProbability, face.rightEyeOpenProbability)
@@ -271,7 +279,7 @@ class FaceWatcher(private val context: Context, private val onResult: (FaceResul
         } catch (e: Exception) {
             Log.w(TAG, "face detection failed", e)
         } finally {
-            proxy.close()
+            if (!closeLater) proxy.close()
         }
     }
 

@@ -169,6 +169,10 @@ class MainActivity : ComponentActivity() {
             )
         }
 
+        // The widget's Eyes button opens the app to ask for the camera only while it's missing, and nothing else redraws
+        // it when that changes (allowed in App info, say): redraw it with what's true now.
+        LaunchedEffect(perms.camera) { AwakeWidget.refresh(this@MainActivity) }
+
         // A tile or the widget opened the app to ask for a permission: show the tab and ask.
         LaunchedEffect(ask) {
             if (ask == ASK_EYES) {

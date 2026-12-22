@@ -19,6 +19,7 @@ import dev.awake.RotationMode
 import dev.awake.Settings
 import dev.awake.SettingsStore
 import dev.awake.Status
+import dev.awake.StatusNote
 import kotlin.math.roundToInt
 
 enum class Tab(val label: String, val icon: ImageVector) {
@@ -471,9 +472,11 @@ fun HandScreen(s: Settings, status: Status) = Page("Hand presence", status, hand
             SwitchRow("Keep on while I'm holding it", "At any angle, as long as it moves like it's in a hand",
                 s.heldMode, { v -> SettingsStore.update { it.copy(heldMode = v) } }, Icons.Rounded.PanTool)
         }
-        // Also used by Eye presence's dark fallback, and by schedules that turn hand features on.
-        val handUsed = s.tiltMode || s.heldMode || (s.faceMode && s.darkFallback) || s.schedules.any {
-            it.changes.tiltMode == true || it.changes.heldMode == true || (it.changes.faceMode == true && s.darkFallback)
+        // Also used by Eye presence's dark fallback, by Falling asleep (it only checks while the phone is in your hand),
+        // and by schedules that turn any of these on.
+        val handUsed = s.tiltMode || s.heldMode || (s.faceMode && s.darkFallback) || s.asleepMode || s.schedules.any {
+            it.changes.tiltMode == true || it.changes.heldMode == true || (it.changes.faceMode == true && s.darkFallback) ||
+                it.changes.asleepMode == true
         }
         if (handUsed) {
             add {
@@ -516,9 +519,9 @@ fun RotateScreen(s: Settings, status: Status, perms: Perms) = Page("Rotate", sta
         "Android ignores apps' rotation requests on large screens, but still obeys the rotation lock, which Awake then sets for you.",
         visible = (s.rotation != RotationMode.SYSTEM || (s.unfoldedRotation ?: RotationMode.SYSTEM) != RotationMode.SYSTEM) &&
             !perms.writeSettings)
-    // Unless the status card above already says so (the running service notes it there).
+    // Unless the status card above already says so (it shows one note at a time, so only when it's this one).
     NoteCard("Rotation control needs \"Display over other apps\". Turn it on in the Settings tab.",
-        visible = !perms.overlay && s.rotation != RotationMode.SYSTEM && status.note == null)
+        visible = !perms.overlay && s.rotation != RotationMode.SYSTEM && status.note != StatusNote.OVERLAY)
     SettingsGroup("Screen rotation", listOf {
         Column(Modifier.padding(16.dp)) {
             ChoiceGroup(
@@ -700,8 +703,9 @@ fun AppSettingsScreen(s: Settings, status: Status, perms: Perms) = Page("Setting
     var history by remember { mutableStateOf(false) }
     if (history) HistorySheet { history = false }
     // Re-read the size whenever the switch changes or the screen is shown again.
-    var diagKb by remember(s.diagnostics) { mutableLongStateOf(dev.awake.Diag.sizeKb()) }
-    androidx.lifecycle.compose.LifecycleResumeEffect(Unit) { diagKb = dev.awake.Diag.sizeKb(); onPauseOrDispose { } }
+    // (One state for the screen's life: the effect keeps the first state it saw, so it mustn't be swapped for a new one.)
+    var diagKb by remember { mutableLongStateOf(dev.awake.Diag.sizeKb()) }
+    androidx.lifecycle.compose.LifecycleResumeEffect(s.diagnostics) { diagKb = dev.awake.Diag.sizeKb(); onPauseOrDispose { } }
     SettingsGroup("History", listOfNotNull(
         {
             ActionRow("Why did my screen turn off?", "Every decision Awake made, newest first. Also opens from the status card.",
