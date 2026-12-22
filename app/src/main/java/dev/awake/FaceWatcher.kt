@@ -4,6 +4,7 @@ import android.content.Context
 import kotlin.math.abs
 import android.os.Handler
 import android.os.Looper
+import android.os.SystemClock
 import android.util.Log
 import android.util.Size
 import android.view.Surface
@@ -84,6 +85,9 @@ class FaceWatcher(private val context: Context, private val onResult: (FaceResul
     /** Which way the face most likely points (the way the phone is held), to search first. */
     @Volatile private var hint: Int? = null
     @Volatile private var sweptAll = false
+    /** What this look has cost so far, for the diagnostics: searches run, and the time they took. */
+    @Volatile private var searches = 0
+    @Volatile private var searchMs = 0L
     /** This look found a face with the eyes read as closed; kept while the other frames try for an open reading. */
     @Volatile private var closedResult: FaceResult? = null
 
@@ -149,6 +153,8 @@ class FaceWatcher(private val context: Context, private val onResult: (FaceResul
         needEyes = eyes
         this.hint = hint
         sweptAll = false
+        searches = 0
+        searchMs = 0
         closedResult = null
         frames = 0
         darkFrames = 0
@@ -233,14 +239,15 @@ class FaceWatcher(private val context: Context, private val onResult: (FaceResul
                 return
             }
             val detector = if (needEyes) eyeDetector else plainDetector
-            // All four directions (a face can be sideways, lying on your side) on the first analysed frame, and on every
-            // frame while the phone's position gives no hint (flat, on a stand): the last direction it saw you in may be
-            // from how you held it before. With a hint, the frames in between try only it and the last direction found.
+            // All four directions (a face can be sideways, lying on your side) on the first and the last analysed frame.
+            // The frames in between try only the last direction found and the one the phone's position suggests, if any:
+            // they are there for a blurred picture or a blink, and searching them all made an empty room cost the most.
             val lastFrame = frames - washedFrames >= SKIP_FRAMES + MAX_FRAMES
             val full = listOf(lastExtra) + listOf(0, 90, 270, 180).filter { it != lastExtra }
-            val order = if (!sweptAll || hint == null || lastFrame) full.also { sweptAll = true }
+            val order = if (!sweptAll || lastFrame) full.also { sweptAll = true }
                 else listOfNotNull(lastExtra, hint).distinct()
             for (extra in order) {
+                val started = SystemClock.elapsedRealtime()
                 val image = InputImage.fromMediaImage(media, (base + extra) % 360)
                 // Bounded: a detector call that never returns would otherwise hold up every later frame and look.
                 val task = detector.process(image)
@@ -250,6 +257,8 @@ class FaceWatcher(private val context: Context, private val onResult: (FaceResul
                     task.addOnCompleteListener { proxy.close() }
                     throw e
                 }
+                searches++
+                searchMs += SystemClock.elapsedRealtime() - started
                 val face = faces.maxByOrNull { it.boundingBox.width() * it.boundingBox.height() } ?: continue
                 lastExtra = extra
                 val eyes = listOfNotNull(face.leftEyeOpenProbability, face.rightEyeOpenProbability)
@@ -259,7 +268,8 @@ class FaceWatcher(private val context: Context, private val onResult: (FaceResul
                 val sizePct = face.boundingBox.width() * 100 / maxOf(1, image.width)
                 Diag.d(TAG, "face at +$extra° (camera $base°), size $sizePct%, eyes open $eyesOpen " +
                     "(${eyes.joinToString("/") { "%.2f".format(it) }}), roll ${face.headEulerAngleZ.toInt()}°, " +
-                    "pitch ${face.headEulerAngleX.toInt()}°, yaw ${face.headEulerAngleY.toInt()}°, brightness $brightest")
+                    "pitch ${face.headEulerAngleX.toInt()}°, yaw ${face.headEulerAngleY.toInt()}°, brightness $brightest, " +
+                    "$searches searches in $searchMs ms")
                 // The detector also finds faces tilted up to ~45°, so a head halfway between two directions can match
                 // either. Its own tilt estimate says how far off it is; past [SURE_ROLL] the direction is a guess.
                 val sure = abs(face.headEulerAngleZ) < SURE_ROLL
@@ -273,7 +283,7 @@ class FaceWatcher(private val context: Context, private val onResult: (FaceResul
             }
             if (lastFrame) {
                 closedResult?.let { finish(it, gen); return }
-                Diag.d(TAG, "no face, brightest frame $brightest, $washedFrames washed out")
+                Diag.d(TAG, "no face, brightest frame $brightest, $washedFrames washed out, $searches searches in $searchMs ms")
                 finish(FaceResult(false, false, lastExtra, tooDark = brightest < DARK_LUMA, brightness = brightest), gen)
             }
         } catch (e: Exception) {
