@@ -1,5 +1,17 @@
 import org.jetbrains.kotlin.gradle.dsl.JvmTarget
 
+/** Runs git in the project folder; null when git or the history isn't there (e.g. a source zip). */
+fun git(vararg args: String): String? = runCatching {
+    providers.exec { commandLine("git", *args); isIgnoreExitValue = true }.standardOutput.asText.get().trim().ifEmpty { null }
+}.getOrNull()
+
+// Versions come from git: the code is the number of commits (so every update installs over the last), and the name is
+// the latest release tag (vMAJOR.MINOR) plus the commits since it, e.g. v0.2 + 3 commits = 0.2.3. Tag v0.3 to start 0.3.0.
+val lastTag = git("describe", "--tags", "--abbrev=0", "--match", "v[0-9]*")
+val appVersionCode = git("rev-list", "--count", "HEAD")?.toIntOrNull() ?: 1
+val appVersionName = if (lastTag == null) "0.1.$appVersionCode"
+    else lastTag.removePrefix("v") + "." + (git("rev-list", "--count", "$lastTag..HEAD") ?: "0")
+
 plugins {
     alias(libs.plugins.android.application)
     alias(libs.plugins.compose)
@@ -14,8 +26,8 @@ android {
         applicationId = "dev.awake"
         minSdk = 26
         targetSdk = 36
-        versionCode = 1
-        versionName = "0.1"
+        versionCode = appVersionCode
+        versionName = appVersionName
     }
 
     buildTypes {

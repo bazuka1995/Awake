@@ -701,7 +701,10 @@ fun AppSettingsScreen(s: Settings, status: Status, perms: Perms) = Page("Setting
         }
     })
     Text(
-        "Tip: Quick Settings has three Awake tiles: Caffeinate, Rotation and Eye presence.",
+        "Tip: Quick Settings has three Awake tiles: Caffeinate, Rotation and Eye presence.\n\nAwake " +
+            androidx.compose.ui.platform.LocalContext.current.let { c ->
+                runCatching { c.packageManager.getPackageInfo(c.packageName, 0).versionName }.getOrNull().orEmpty()
+            },
         style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant,
         modifier = Modifier.padding(horizontal = 32.dp, vertical = 16.dp),
     )
