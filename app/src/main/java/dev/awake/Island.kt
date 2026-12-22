@@ -30,7 +30,7 @@ object Island {
     private const val KEY_CAF = "caffeinate"
     @Volatile private var lastSent: Any? = null
     @Volatile private var lastCaf: Any? = null
-    private val iconCache = HashMap<Int, String>()
+    private val iconCache = HashMap<Pair<Int, Boolean>, String>()
 
     fun bridgeInstalled(context: Context) = runCatching {
         context.packageManager.getPackageInfo(BRIDGE_PACKAGE, 0); true
@@ -46,7 +46,7 @@ object Island {
     fun showCaffeinate(context: Context, c: Caffeinate?) {
         val s = SettingsStore.value
         if (!s.islandEnabled) return
-        val key = c?.let { listOf(it, s.islandToken, s.islandSecret) }
+        val key = c?.let { listOf(it, s.islandToken, s.islandSecret, s.islandChip) }
         if (key == lastCaf) return
         lastCaf = key
         if (c == null) { send(context, JSONObject().put("action", "remove").put("kind", "item").put("key", KEY_CAF)); return }
@@ -56,9 +56,9 @@ object Island {
         send(context, JSONObject()
             .put("kind", "item")
             .put("key", KEY_CAF)
-            .put("icon_b64", icon(context, R.drawable.ic_coffee))
+            .put("icon_b64", icon(context, R.drawable.ic_coffee, s.islandChip))
             .put("text", if (!c.on) "Off" else c.until?.let { "Until $it" } ?: "On")
-            .put("tone", if (c.on) "accent" else "none")
+            .put("tone", "none")
             .put("data", s.islandSecret)
             .put("exp_title", "Caffeinate")
             .put("exp_body", if (!c.on) "Keep the screen on: pick how long" else c.until?.let { "Screen stays on until $it" } ?: "Screen stays on until you turn it off")
@@ -70,7 +70,7 @@ object Island {
     fun show(context: Context, c: Content) {
         val s = SettingsStore.value
         if (!s.islandEnabled) return
-        val key = listOf(c, s.islandToken, s.islandSecret)
+        val key = listOf(c, s.islandToken, s.islandSecret, s.islandChip)
         if (key == lastSent) return
         lastSent = key
         val buttons = JSONArray()
@@ -81,7 +81,7 @@ object Island {
         send(context, JSONObject()
             .put("kind", "item")
             .put("key", KEY)
-            .put("icon_b64", icon(context, c.icon))
+            .put("icon_b64", icon(context, c.icon, s.islandChip))
             .put("text", c.text.take(32))
             .put("tone", "none")
             .put("data", s.islandSecret)
@@ -118,10 +118,14 @@ object Island {
         runCatching { context.sendBroadcast(i) }.onFailure { android.util.Log.w("Awake", "island send failed", it) }
     }
 
-    /** A white 96 px PNG of a vector icon, Base64 (the bridge wants bitmaps, not resources). */
-    private fun icon(context: Context, res: Int): String = synchronized(iconCache) {
-        iconCache.getOrPut(res) {
+    /**
+     * A 96 px PNG of a vector icon, Base64 (the bridge wants bitmaps, not resources): white for the black Island, or
+     * black ([dark]) for Essentials' light chip background, which keeps a picture's own colours.
+     */
+    private fun icon(context: Context, res: Int, dark: Boolean = false): String = synchronized(iconCache) {
+        iconCache.getOrPut(res to dark) {
             val d = ContextCompat.getDrawable(context, res)!!.mutate()
+            if (dark) d.setTint(android.graphics.Color.BLACK)
             val bmp = Bitmap.createBitmap(96, 96, Bitmap.Config.ARGB_8888)
             d.setBounds(0, 0, 96, 96)
             d.draw(Canvas(bmp))

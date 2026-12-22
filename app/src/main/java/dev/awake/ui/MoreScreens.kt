@@ -574,6 +574,23 @@ fun IslandGroup(s: Settings) {
                 Icons.Rounded.Lightbulb, enabled = installed || s.islandEnabled)
         },
         {
+            ActionRow("Hide the notification", "Android needs Awake to have a notification while it runs. Turn off " +
+                "\"Status while in the Island\" here: Awake keeps working and only shows in the Island",
+                Icons.Rounded.NotificationsOff) {
+                runCatching {
+                    context.startActivity(android.content.Intent(android.provider.Settings.ACTION_CHANNEL_NOTIFICATION_SETTINGS)
+                        .putExtra(android.provider.Settings.EXTRA_APP_PACKAGE, context.packageName)
+                        .putExtra(android.provider.Settings.EXTRA_CHANNEL_ID, dev.awake.AwakeService.CH_ISLAND))
+                }
+            }
+        },
+        {
+            SwitchRow("Chip background is on", "Black icons, for when Tasker Island Integration's chip option is on in " +
+                "Essentials (the light pill background). Off: white icons for the black Island",
+                s.islandChip, { v -> SettingsStore.update { it.copy(islandChip = v) } }, Icons.Rounded.Contrast,
+                enabled = s.islandEnabled)
+        },
+        {
             Column(Modifier.padding(16.dp)) {
                 Text("Caffeinate pill", style = MaterialTheme.typography.titleMedium)
                 Spacer(Modifier.height(8.dp))

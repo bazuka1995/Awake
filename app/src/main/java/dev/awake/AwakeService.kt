@@ -44,6 +44,8 @@ class AwakeService : LifecycleService() {
         private const val CH_MIN = "status_min"
         private const val CH_LOW = "status_low"
         private const val CH_HIGH = "status_high"
+        /** While Awake shows in the Essentials Island: its own channel, so you can switch just this one off in Android. */
+        const val CH_ISLAND = "status_island"
         private const val NOTIF_ID = 1
         private const val ACTION_OFF = "dev.awake.OFF"
         private const val ACTION_KEEP = "dev.awake.KEEP"
@@ -1209,13 +1211,15 @@ class AwakeService : LifecycleService() {
                 "In the Silent section of the shade"),
             channel(CH_HIGH, "Status (high priority)", NotificationManager.IMPORTANCE_DEFAULT,
                 "Near the top of the shade, without sound"),
+            channel(CH_ISLAND, "Status while in the Island", NotificationManager.IMPORTANCE_MIN,
+                "Android needs this while Awake runs; Awake shows in the Essentials Island instead. You can turn it off"),
         ))
     }
 
     private fun channelFor(s: Settings, awake: Boolean): String {
         // Caffeinate always shows its coffee cup in the status bar, Live Update or not.
         // Shown in the Essentials Island instead: no status bar icon.
-        if (s.islandEnabled) return CH_LOW
+        if (s.islandEnabled) return CH_ISLAND
         val icon = s.keepOn || s.notifIcon == NotifIcon.ALWAYS || (s.notifIcon == NotifIcon.WHILE_AWAKE && awake)
         // Android only shows status bar icons for notifications above "silent", so the icon needs the normal level
         // (still without sound or vibration). Without the icon it sits in the Silent section.
@@ -1363,6 +1367,18 @@ class AwakeService : LifecycleService() {
             PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT)
         val caffeinated = s.keepOn
         val channel = channelFor(s, n.awake)
+        if (channel == CH_ISLAND) {
+            // Showing in the Island: the smallest notification Android allows (no icon, buttons or details).
+            return NotificationCompat.Builder(this, channel)
+                .setSmallIcon(R.drawable.ic_awake)
+                .setContentTitle("Awake is in the Island")
+                .setContentIntent(open)
+                .setVisibility(NotificationCompat.VISIBILITY_SECRET)
+                .setPriority(NotificationCompat.PRIORITY_MIN)
+                .setOngoing(true).setOnlyAlertOnce(true).setSilent(true).setShowWhen(false)
+                .setForegroundServiceBehavior(NotificationCompat.FOREGROUND_SERVICE_IMMEDIATE)
+                .build()
+        }
         val b = NotificationCompat.Builder(this, channel)
             .setSmallIcon(
                 when {
