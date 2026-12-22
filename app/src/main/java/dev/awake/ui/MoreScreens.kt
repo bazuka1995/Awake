@@ -220,7 +220,7 @@ fun UnfoldedGroup(s: Settings, status: Status, perms: Perms) = SettingsGroup("In
 // ===================== Settings: battery guard =====================
 
 @Composable
-fun BatteryGroup(s: Settings, status: Status) = SettingsGroup("Battery guard", buildList {
+fun BatteryGroup(s: Settings, status: Status, visible: Boolean) = SettingsGroup("Battery guard", visible = visible, rows = buildList {
     add {
         SwitchRow("Pause camera checks to save battery",
             "Below a battery level (unless charging). Hand presence still works. Heat protection is always on: when the phone gets hot, Awake checks less, then stops, and the history says why.",
@@ -832,7 +832,10 @@ private val StatusIcons = listOf(
     Triple(dev.awake.R.drawable.ic_coffee, "Caffeinate on", "You turned on the keep-on button. Everything else rests"),
     Triple(dev.awake.R.drawable.ic_snooze, "About to sleep", "Dimming: touch the screen or look at it to keep it on"),
     Triple(dev.awake.R.drawable.ic_sleep, "Sleeps normally", "Nothing is keeping the screen on"),
-    Triple(dev.awake.R.drawable.ic_apps, "App rule", "The app in front has a keep-on rule"),
+    Triple(dev.awake.R.drawable.ic_face, "App rule: Follow face", "The app in front has a keep-on rule, and the screen follows your face"),
+    Triple(dev.awake.R.drawable.ic_rotate, "App rule: Auto-rotate", "The same, and the screen turns with the phone"),
+    Triple(dev.awake.R.drawable.ic_portrait, "App rule: Portrait", "The same, and the screen is held in portrait"),
+    Triple(dev.awake.R.drawable.ic_apps, "App rule", "A keep-on rule that doesn't change rotation (or you just rotated the screen yourself)"),
     Triple(dev.awake.R.drawable.ic_schedule, "Schedule", "A schedule is keeping the screen on"),
     Triple(dev.awake.R.drawable.ic_eye, "Looking", "The camera sees you, or just did"),
     Triple(dev.awake.R.drawable.ic_touch, "Touching", "You touched the screen recently"),

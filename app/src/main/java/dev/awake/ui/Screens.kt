@@ -396,8 +396,14 @@ fun EyesScreen(s: Settings, status: Status, perms: Perms) = Page("Eye presence",
                 mutableFloatStateOf(choices.indexOfFirst { it >= s.faceIntervalSec }.let { if (it < 0) choices.lastIndex else it }.toFloat())
             }
             val every = choices[idx.roundToInt()]
-            ControlRow("Check every", if (every < 60) "$every s" else "${every / 60} min", "Less often saves battery; more often reacts faster. " +
-                "Also used by Follow face rotation.", Icons.Rounded.Schedule) {
+            // Shown without Eye presence too, so say what it's for then.
+            val others = listOfNotNull("Falling asleep".takeIf { s.asleepMode }, "Follow face rotation".takeIf { s.usesFaceRotation })
+            ControlRow("Check every", if (every < 60) "$every s" else "${every / 60} min", "Less often saves battery; more often reacts faster." +
+                when {
+                    others.isNotEmpty() -> (if (s.faceMode) " Also used by " else " Used by ") + others.joinToString(" and ") + "."
+                    !s.faceMode -> " Used by a schedule."
+                    else -> ""
+                }, Icons.Rounded.Schedule) {
                 Slider(value = idx, onValueChange = { idx = it }, valueRange = 0f..choices.lastIndex.toFloat(), steps = choices.size - 2,
                     onValueChangeFinished = { SettingsStore.update { it.copy(faceIntervalSec = choices[idx.roundToInt()]) } })
             }
@@ -411,11 +417,13 @@ fun EyesScreen(s: Settings, status: Status, perms: Perms) = Page("Eye presence",
             }
         }
     })
-    Text(
-        "Works best with some light on your face. A green camera dot appears briefly each time it checks.",
-        style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant,
-        modifier = Modifier.padding(horizontal = 32.dp, vertical = 8.dp),
-    )
+    Reveal(s.needsCamera) {
+        Text(
+            "Works best with some light on your face. A green camera dot appears briefly each time it checks.",
+            style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant,
+            modifier = Modifier.padding(horizontal = 32.dp, vertical = 8.dp),
+        )
+    }
     WarnGroup(s)
     AsleepGroup(s, perms)
     SettingsGroup("Automatic", listOf {
@@ -430,15 +438,6 @@ fun EyesScreen(s: Settings, status: Status, perms: Perms) = Page("Eye presence",
 fun HandScreen(s: Settings, status: Status) = Page("Hand presence", status, handLines(s, status)) {
     var wizard by remember { mutableStateOf(false) }
     if (wizard) CalibrationWizard(s) { wizard = false }
-    SettingsGroup(null, listOf({
-        ActionRow("Set up for how you hold it", if (s.customMotionThreshold > 0f) "Calibrated. Run again any time." else
-            "Three quick steps: in your hand, put down, and lying back. Fixes the screen turning off while you hold it above you.",
-            Icons.Rounded.Tune, { Icon(Icons.Rounded.ChevronRight, null) }) { wizard = true }
-    }, {
-        SwitchRow("Pocket detection", "With the top of the screen covered in the dark (a pocket or bag, or something on top of it), " +
-            "nothing automatic keeps it on and the camera isn't used. Caffeinate, schedules and app rules still do.",
-            s.pocketDetection, { v -> SettingsStore.update { it.copy(pocketDetection = v) } }, Icons.Rounded.Backpack)
-    }))
     SettingsGroup("Angle", buildList {
         add {
             SwitchRow("Keep on at certain angles", "Stays on while you hold the phone, sleeps when you put it down flat",
@@ -472,16 +471,19 @@ fun HandScreen(s: Settings, status: Status) = Page("Hand presence", status, hand
             SwitchRow("Keep on while I'm holding it", "At any angle, as long as it moves like it's in a hand",
                 s.heldMode, { v -> SettingsStore.update { it.copy(heldMode = v) } }, Icons.Rounded.PanTool)
         }
-        // Also used by Eye presence's dark fallback, by Falling asleep (it only checks while the phone is in your hand),
-        // and by schedules that turn any of these on.
-        val handUsed = s.tiltMode || s.heldMode || (s.faceMode && s.darkFallback) || s.asleepMode || s.schedules.any {
-            it.changes.tiltMode == true || it.changes.heldMode == true || (it.changes.faceMode == true && s.darkFallback) ||
-                it.changes.asleepMode == true
-        }
-        if (handUsed) {
+        // Other features need these too (Falling asleep only checks while the phone is in your hand), so they can show
+        // with the switch above off: say what for.
+        val users = s.handUsers
+        if (users.isNotEmpty()) {
+            add {
+                ActionRow("Set up for how you hold it", if (s.customMotionThreshold > 0f) "Calibrated. Run again any time." else
+                    "Three quick steps: in your hand, put down, and lying back. Fixes the screen turning off while you hold it above you.",
+                    Icons.Rounded.Tune, { Icon(Icons.Rounded.ChevronRight, null) }) { wizard = true }
+            }
             add {
                 var rest by remember(s.restSec) { mutableFloatStateOf(s.restSec.toFloat()) }
-                ControlRow("Still for this long = put down", "${rest.roundToInt()} s", null, Icons.Rounded.HourglassBottom) {
+                ControlRow("Still for this long = put down", "${rest.roundToInt()} s",
+                    if (s.heldMode) null else "Used by " + users.joinToString(", "), Icons.Rounded.HourglassBottom) {
                     Slider(value = rest, onValueChange = { rest = it }, valueRange = 3f..60f, steps = 56,
                         onValueChangeFinished = { SettingsStore.update { it.copy(restSec = rest.roundToInt()) } })
                 }
@@ -502,6 +504,11 @@ fun HandScreen(s: Settings, status: Status) = Page("Hand presence", status, hand
                 }
             }
         }
+    })
+    SettingsGroup("In a pocket", visible = s.pocketMatters, rows = listOf {
+        SwitchRow("Pocket detection", "With the top of the screen covered in the dark (a pocket or bag, or something on top of it), " +
+            "nothing automatic keeps it on and the camera isn't used. Caffeinate, schedules and app rules still do.",
+            s.pocketDetection, { v -> SettingsStore.update { it.copy(pocketDetection = v) } }, Icons.Rounded.Backpack)
     })
     Text(
         "These work together with Eye presence: the screen stays on if any one of them says so, " +
@@ -550,12 +557,8 @@ fun RotateScreen(s: Settings, status: Status, perms: Perms) = Page("Rotate", sta
             )
         }
     })
-    // Only matters where Follow face is used: as the rotation, unfolded, in an app rule, a preset or a schedule.
-    val usesFace = RotationMode.FACE.let { f ->
-        s.rotation == f || s.unfoldedRotation == f || s.appRules.values.any { it.rotation == f } ||
-            s.presets.any { it.rule.rotation == f } || s.schedules.any { it.changes.rotation == f }
-    }
-    SettingsGroup("Follow face", visible = usesFace, rows = listOf({
+    // Only while Follow face is used somewhere.
+    SettingsGroup("Follow face", visible = s.usesFaceRotation, rows = listOf({
         var n by remember(s.rotationConfirmLooks) { mutableFloatStateOf(s.rotationConfirmLooks.toFloat()) }
         val looks = n.roundToInt()
         ControlRow("Checks before turning", if (looks == 1) "1 look" else "$looks looks",
@@ -575,11 +578,7 @@ fun RotateScreen(s: Settings, status: Status, perms: Perms) = Page("Rotate", sta
             s.swapSides, { v -> SettingsStore.update { it.copy(swapSides = v) } }, Icons.Rounded.SwapHoriz)
     }))
     // Only when Awake changes rotation somewhere (otherwise there's nothing to leave to you).
-    val controlsRotation = s.rotation != RotationMode.SYSTEM || usesFace ||
-        (s.unfoldedRotation ?: RotationMode.SYSTEM) != RotationMode.SYSTEM ||
-        s.appRules.values.any { it.rotation != null } || s.presets.any { it.rule.rotation != null } ||
-        s.schedules.any { it.changes.rotation != null }
-    SettingsGroup("When you rotate yourself", visible = controlsRotation, rows = listOf {
+    SettingsGroup("When you rotate yourself", visible = s.controlsRotation, rows = listOf {
         var min by remember(s.rotationPauseMin) { mutableFloatStateOf(s.rotationPauseMin.toFloat()) }
         ControlRow("Leave it to you for", "${min.roundToInt()} min",
             "Tap auto-rotate in Quick Settings or the rotate button, and Awake stops changing rotation for this long",
@@ -655,23 +654,29 @@ fun AppSettingsScreen(s: Settings, status: Status, perms: Perms) = Page("Setting
         if (!s.islandEnabled && s.notifIcon != NotifIcon.NEVER) {
         {
             SwitchRow("Icon shows what's happening", "An eye while the screen is kept on, a moon while it sleeps normally",
-                s.notifStateIcon, { v -> SettingsStore.update { it.copy(notifStateIcon = v) } }, Icons.Rounded.Visibility,
-                enabled = s.notifIcon != NotifIcon.NEVER)
+                s.notifStateIcon, { v -> SettingsStore.update { it.copy(notifStateIcon = v) } }, Icons.Rounded.Visibility)
         }
         } else null,
+        // While in the Island the notification is a fixed, minimal one: none of these change it.
+        if (!s.islandEnabled) {
         {
             SwitchRow("Show details", "Every reason, the app rule, rotation, face and phone angle when expanded",
                 s.notifDetails, { v -> SettingsStore.update { it.copy(notifDetails = v) } }, Icons.Rounded.Subject)
-        },
+        }
+        } else null,
+        if (!s.islandEnabled) {
         {
             SwitchRow("Show buttons", "Caffeinate, Rotate and All off. While Caffeinate is on: No limit, 30 min and 1 hour (tap the notification to turn it off)",
                 s.notifButtons, { v -> SettingsStore.update { it.copy(notifButtons = v) } }, Icons.Rounded.SmartButton)
-        },
+        }
+        } else null,
+        if (!s.islandEnabled) {
         {
             SwitchRow("Show on lock screen", "Off: hidden on the lock screen",
                 s.notifOnLockScreen, { v -> SettingsStore.update { it.copy(notifOnLockScreen = v) } }, Icons.Rounded.Lock)
-        },
-        if (!s.islandEnabled) {
+        }
+        } else null,
+        if (!s.islandEnabled && android.os.Build.VERSION.SDK_INT >= 36) {
         {
             SwitchRow("Live Update while Caffeinate is on", "Android 16+: a chip in the status bar while the keep-on button is on, " +
                 "counting down when there's a timer. Android always shows Live Updates expanded, so it's kept short then; " +
@@ -697,7 +702,8 @@ fun AppSettingsScreen(s: Settings, status: Status, perms: Perms) = Page("Setting
         }
         } else null,
     ))
-    BatteryGroup(s, status)
+    // Only while something uses the camera: a feature, or Dim first's last look.
+    BatteryGroup(s, status, visible = s.needsCamera || (s.warnBeforeSleep && perms.camera))
     IslandGroup(s)
     AutomationGroup(s)
     var history by remember { mutableStateOf(false) }

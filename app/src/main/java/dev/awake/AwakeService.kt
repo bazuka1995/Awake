@@ -1344,7 +1344,9 @@ class AwakeService : LifecycleService() {
         val short = when {
             caffeinated && base.timerEndsAt > 0 -> "On until ${clock(base.timerEndsAt)} · tap to turn off"
             caffeinated -> "Screen stays on · tap to turn off"
-            overarching != null && st.appRuleActive && st.foregroundLabel == overarching -> "While $overarching is open"
+            overarching != null && st.appRuleActive && st.foregroundLabel == overarching -> "While $overarching is open" +
+                // Just the mode: which way it's turned would rebuild the notification each time.
+                if (st.ruleRotation && st.rotationMode != RotationMode.SYSTEM) " · ${st.rotationMode.label}" else ""
             overarching != null -> "Schedule is keeping the screen on"
             st.warningSec != null -> "Touch the screen or look at it to keep it on"
             st.awake -> st.reasons.joinToString(" · ")
@@ -1410,11 +1412,21 @@ class AwakeService : LifecycleService() {
                 caffeinated && base.timerEndsAt > 0 -> "Until ${clock(base.timerEndsAt)}"
                 caffeinated -> "Caffeinate"
                 st.warningSec != null -> "Sleeping soon"
-                overarching != null -> overarching
+                overarching != null -> overarching.take(18) + if (byAppRule(st, overarching) && st.ruleRotation) when (st.rotationMode) {
+                    RotationMode.FACE -> " · Face"
+                    RotationMode.AUTO -> " · Auto"
+                    RotationMode.PORTRAIT -> " · Portrait"
+                    RotationMode.SYSTEM -> ""
+                } else ""
                 st.awake -> st.reasons.firstOrNull() ?: "On"
                 else -> "Sleeps normally"
             },
-            title = title, body = short, keepOn = caffeinated, eyes = s.faceMode,
+            title = title,
+            // What the app's rule is doing to the rotation, live (also when something else keeps the screen on).
+            body = if (caffeinated) short else listOfNotNull(
+                if (byAppRule(st, overarching)) "While $overarching is open" else short,
+                ruleRotationText(st, faceKnown)).joinToString("\n"),
+            keepOn = caffeinated, eyes = s.faceMode,
             rotation = AwakeService.defaultRotation(this).label,
         ))
         lastNotif = n
@@ -1431,12 +1443,38 @@ class AwakeService : LifecycleService() {
 
     private data class NotifContent(val title: String, val short: String, val details: String, val awake: Boolean, val icon: Int)
 
+    /** The screen is kept on by the rule of the app in front (not by a schedule). */
+    private fun byAppRule(st: Status, overarching: String?) =
+        overarching != null && st.appRuleActive && st.foregroundLabel == overarching
+
+    /** What the rule of the app in front is doing to the rotation right now, or null when it leaves it alone. */
+    private fun ruleRotationText(st: Status, faceKnown: Boolean): String? = if (!st.ruleRotation) null else "${st.foregroundLabel} rule: " + when {
+        st.rotationHandsOffSec != null -> "rotation left to you for now"
+        else -> when (st.rotationMode) {
+            RotationMode.SYSTEM -> "rotation left to Android"
+            RotationMode.AUTO -> "auto-rotate"
+            RotationMode.PORTRAIT -> "locked to portrait"
+            RotationMode.FACE -> if (faceKnown) "following your face, ${st.orientationLabel.lowercase()}" else "Follow face, auto-rotate until it sees you"
+        }
+    }
+
+    /** An app rule's icon: how it turns the screen, or the app grid when it only keeps it on (or you took over). */
+    private fun ruleIcon(st: Status): Int = when {
+        !st.ruleRotation || st.rotationHandsOffSec != null -> R.drawable.ic_apps
+        else -> when (st.rotationMode) {
+            RotationMode.FACE -> R.drawable.ic_face
+            RotationMode.AUTO -> R.drawable.ic_rotate
+            RotationMode.PORTRAIT -> R.drawable.ic_portrait
+            RotationMode.SYSTEM -> R.drawable.ic_apps
+        }
+    }
+
     /** The icon for what's happening: coffee cup, about to sleep, why it's kept on, or the moon when it sleeps normally. */
     private fun stateIcon(st: Status, caffeinated: Boolean, overarching: String?): Int = when {
         caffeinated -> R.drawable.ic_coffee
         st.warningSec != null -> R.drawable.ic_snooze
         !st.awake -> R.drawable.ic_sleep
-        overarching != null -> if (st.appRuleActive && st.foregroundLabel == overarching) R.drawable.ic_apps else R.drawable.ic_schedule
+        overarching != null -> if (byAppRule(st, overarching)) ruleIcon(st) else R.drawable.ic_schedule
         "Looking" in st.reasons || "You looked" in st.reasons -> R.drawable.ic_eye
         "Touching" in st.reasons -> R.drawable.ic_touch
         "In hand" in st.reasons || "Dark, in hand" in st.reasons -> R.drawable.ic_hand

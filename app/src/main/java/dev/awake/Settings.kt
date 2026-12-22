@@ -155,8 +155,32 @@ data class Settings(
         // The Island's "Always" Caffeinate pill is there to start Caffeinate, so it stays while nothing else is on.
         (islandEnabled && islandCaffeinate == IslandCaffeinate.ALWAYS)
     val needsCamera get() = faceMode || asleepMode || rotation == RotationMode.FACE || unfoldedRotation == RotationMode.FACE ||
-        (appRulesOn && (appRules.values + presets.map { it.rule }).any { it.rotation == RotationMode.FACE }) ||
-        (schedulesOn && schedules.any { it.enabled && it.changes.usesCamera })
+        liveRules.any { it.rotation == RotationMode.FACE } || liveChanges.any { it.usesCamera }
+
+    // What's in use, for the screens: a setting only shows while something that's switched on uses it.
+    /** App rules that can take effect: the master switch is on, and a preset has apps in it. */
+    private val liveRules get() = if (!appRulesOn) emptyList() else
+        appRules.values + presets.filter { it.apps.isNotEmpty() }.map { it.rule }
+    /** What the schedules that are switched on change. */
+    private val liveChanges get() = if (!schedulesOn) emptyList() else schedules.filter { it.enabled }.map { it.changes }
+    /** Follow face is used somewhere: as the rotation, unfolded, in an app rule or a schedule. */
+    val usesFaceRotation get() = rotation == RotationMode.FACE || unfoldedRotation == RotationMode.FACE ||
+        liveRules.any { it.rotation == RotationMode.FACE } || liveChanges.any { it.rotation == RotationMode.FACE }
+    /** Awake changes the rotation somewhere. */
+    val controlsRotation get() = rotation != RotationMode.SYSTEM || (unfoldedRotation ?: RotationMode.SYSTEM) != RotationMode.SYSTEM ||
+        liveRules.any { it.rotation != null } || liveChanges.any { it.rotation != null }
+    /** What tells "in your hand" from "put down" (the wobble settings), by name. The angle only does with [ignoreResting]. */
+    val handUsers get() = buildList {
+        if (tiltMode && ignoreResting) add("the angle")
+        if (heldMode) add("holding it")
+        if (faceMode && darkFallback) add("Eye presence in the dark")
+        if (asleepMode) add("Falling asleep")
+        if (liveChanges.any { (it.tiltMode == true && ignoreResting) || it.heldMode == true ||
+                (it.faceMode == true && darkFallback) || it.asleepMode == true }) add("a schedule")
+    }
+    /** Something pocket detection can stop: an automatic reason to stay on, or the camera. */
+    val pocketMatters get() = whileCharging || unfoldedKeepOn || tiltMode || heldMode || needsCamera ||
+        liveChanges.any { it.tiltMode == true || it.heldMode == true }
 
     /** These settings with a schedule's changes applied on top. */
     fun with(o: Overrides) = copy(

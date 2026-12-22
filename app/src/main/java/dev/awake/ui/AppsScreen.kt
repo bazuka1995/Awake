@@ -113,7 +113,7 @@ fun AppsScreen(s: Settings, status: Status, perms: Perms) = Page("Apps", status,
 
     // Unless the status card above already says so (it shows one note at a time, so only when it's this one).
     NoteCard("App rules need \"Usage access\" to know which app is open. Tap Allow in the Settings tab.",
-        visible = !perms.usageAccess && status.note != StatusNote.USAGE)
+        visible = s.appRulesOn && !perms.usageAccess && status.note != StatusNote.USAGE)
     SettingsGroup(null, listOf {
         SwitchRow("App rules", "While one of these apps is open, its rule wins. Leaving the app puts things back.",
             s.appRulesOn, { v -> SettingsStore.update { it.copy(appRulesOn = v) } }, Icons.Rounded.Apps)
