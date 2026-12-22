@@ -62,8 +62,11 @@ class AwakeService : LifecycleService() {
         private const val POCKET_LUX = 10f
         /** Longest gap between Follow-face checks once the picture has been steady for a while. */
         private const val MAX_ROTATION_LOOK_SEC = 30
-        /** The last look before dimming gets this long; past it (camera slow or busy), it dims anyway. */
-        private const val PRE_CHECK_MS = 6_000L
+        /** The screen can go off this much later than worked out; past it, something else is keeping it on. */
+        private const val WARN_OVERTIME_MS = 4_000L
+        /** Lying this flat, face up, counts as put down after [FLAT_STILL_SEC] without movement: no hand is that level. */
+        private const val FLAT_DEG = 4
+        private const val FLAT_STILL_SEC = 5
         /** The phone this far from the way the screen faces: look before Android rotates. */
         private const val EARLY_LOOK_DEG = 25f
         /** Your head this far from upright (by gravity) counts as turned with the phone. */
@@ -186,17 +189,16 @@ class AwakeService : LifecycleService() {
     private var lastNotif: NotifContent? = null
     private var lastNotifKey: Any? = null
 
-    // Warn before sleeping: dimmed until [warnUntil], then kept dim a moment longer while the screen goes off.
+    // Warn before sleeping: dimmed until the screen goes off, expected at [warnUntil].
     private var wasAwake = false
     private var warnUntil = 0L
-    // Before dimming, one more look: kept on until [preCheckUntil] while it looks; [preCheckMissed] once it didn't see you.
+    /** The last reason to stay on ended (0: there is one): the phone's own timeout runs from here, or your last touch. */
+    private var letGoAt = 0L
+    /** Before dimming, one more look: due by this time. */
     private var preCheckUntil = 0L
-    private var preCheckMissed = false
     private var lastTouchAt = 0L
     /** Seeing you during a warning keeps the screen on this long, even with Eye presence off. */
     private var lookedUntil = 0L
-    /** A touch cancelled the warning: warn again before the phone's own timeout runs out. */
-    private var rearmWarning = false
     // Falling asleep.
     private var eyesClosedSince = 0L
     /** Closed-eye checks in a row while holding the phone; the countdown starts at the second (a blink can't start it). */
@@ -249,10 +251,10 @@ class AwakeService : LifecycleService() {
         override fun onReceive(c: Context, i: Intent) {
             when (i.action) {
                 Intent.ACTION_SCREEN_OFF -> {
-                    if (screenOn) EventLog.add(LogKind.OFF, "Screen turned off" + if (wasAwake) "" else lastOffWhy)
-                    screenOn = false; face.cancel(); lookStartedAt = 0; endWarning(); asleepHold = false; eyesClosedSince = 0; rearmWarning = false; lookedUntil = 0
+                    if (screenOn) EventLog.add(LogKind.OFF, "Screen turned off" + if (lastReasons.isNullOrEmpty()) lastOffWhy else "")
+                    screenOn = false; face.cancel(); lookStartedAt = 0; endWarning(); asleepHold = false; eyesClosedSince = 0; letGoAt = 0; lookedUntil = 0
                     apps.reset()
-                    preCheckUntil = 0; preCheckMissed = false
+                    preCheckUntil = 0
                     // You turned the screen off: Caffeinate (and its timer) ends with it, if you want that.
                     val s = SettingsStore.value
                     if (s.keepOn && s.caffeinateOffWithScreen) {
@@ -413,9 +415,9 @@ class AwakeService : LifecycleService() {
     /** A touch anywhere: you're there, so stop any warning and any "fell asleep" hold. */
     private fun onUserTouch() {
         lastTouchAt = SystemClock.elapsedRealtime()
-        if (warnUntil > 0) { EventLog.add(LogKind.WARN, "Warning cancelled: screen touched"); rearmWarning = true }
+        if (warnUntil > 0) { EventLog.add(LogKind.WARN, "Warning cancelled: screen touched") }
         endWarning()
-        preCheckUntil = 0; preCheckMissed = false
+        preCheckUntil = 0
         asleepHold = false
         // A touch means you're awake: a closed-eye countdown starts again from scratch.
         eyesClosedSince = 0; closedStreak = 0
@@ -668,7 +670,6 @@ class AwakeService : LifecycleService() {
         if (r.noFrames) {
             lastNoFramesAt = now
             noFramesStreak++
-            if (preCheckUntil > 0) preCheckMissed = true // can't look: dim as usual
             cameraNote = r.error ?: ("Couldn't open the camera: another app may be using it" +
                 if (Build.VERSION.SDK_INT < 34) " (or open Awake once after a restart)" else "")
             evaluate()
@@ -679,7 +680,6 @@ class AwakeService : LifecycleService() {
         // "Missed" = this look didn't renew the sighting (nobody, or eyes shut when they must be open): retry soon.
         lastLookMissed = !(r.found && (r.eyesOpen || !settings.requireEyesOpen))
         if (lastLookMissed) missedLooks++ else missedLooks = 0
-        if (preCheckUntil > 0 && lastLookMissed) preCheckMissed = true
         // Falling asleep: time how long the eyes stay shut. Not seeing the face (phone fell over) keeps the count going.
         if (r.found) {
             // Only a look that really saw the eyes says you're awake (a plain look calls every face "open").
@@ -844,7 +844,8 @@ class AwakeService : LifecycleService() {
         // Held above you lying down and face down on a table both read ~180°. Tell them apart:
         // face down with the proximity sensor covered, or perfectly still for a while = on a surface.
         val faceDownOnSurface = t != null && t > 135 && tilt.proximityNear
-        val resting = faceDownOnSurface || tilt.stillFor(s.restSec)
+        val flatDown = t != null && t <= FLAT_DEG && tilt.stillFor(minOf(s.restSec, FLAT_STILL_SEC))
+        val resting = faceDownOnSurface || flatDown || tilt.stillFor(s.restSec)
         val tiltOk = t != null && t in s.tiltMin..s.tiltMax && !(s.ignoreResting && resting)
         // Checking less often than the grace period: a sighting has to last until the next check.
         val faceRecent = lastFaceAt > 0 && now < faceSeenUntil
@@ -922,7 +923,7 @@ class AwakeService : LifecycleService() {
         // charging overnight isn't news): what holds it on is logged afresh when the screen comes on.
         if (!screenOn) lastReasons = emptyList()
         else if (reasons != lastReasons) {
-            Diag.d(TAG, "reasons=$reasons app=$pkg rotation=$rotationMode tilt=$t resting=$resting lux=$lux dark=$dark")
+            Diag.d(TAG, "reasons=$reasons app=$pkg rotation=$rotationMode tilt=$t resting=$resting wobble=${"%.4f".format(tilt.motion)} lux=$lux dark=$dark")
             val prev = lastReasons.orEmpty()
             // Looking, Touching, Dark in hand and You looked all mean "you're using it": one taking over from another
             // isn't news (and its "ended" reason would be misleading).
@@ -955,46 +956,43 @@ class AwakeService : LifecycleService() {
                 .putExtra("app", pkg ?: ""))
         }
 
-        // Warn before sleeping: when the last reason ends, dim first; a touch or a look cancels.
+        // Warn before sleeping: when the last reason ends, let the phone's own timeout run (see [SleepPlan]) and stay
+        // dimmed for its last seconds, until the screen goes off. A touch or a look cancels.
         val reasonsAwake = reasons.isNotEmpty()
+        var hold = reasonsAwake
         if (reasonsAwake) {
             if (warnUntil > 0) endWarning()
             if (preCheckUntil > 0) EventLog.add(LogKind.WARN, "Saw you on the last look: staying on")
-            preCheckUntil = 0; preCheckMissed = false
-        }
-        else if (wasAwake && screenOn && s.warnBeforeSleep && !asleepHold && !pocketed && warnUntil == 0L && screen.canOverlay) {
-            // When the camera can see, look once more first and dim only if that misses (or takes too long): a check
-            // that just missed you, or Hand presence letting go while you watch a phone on a stand, doesn't dim it.
-            val canLook = cameraOk && !luxDark && (lastNoFramesAt == 0L || now - lastNoFramesAt > noFramesWaitMs())
-            if (now - lastTouchAt <= systemTimeoutMs() - s.warnSec * 1000L) {
-                rearmWarning = true // touched too recently for the phone's own timeout to be near: warn when it is
-            } else if (canLook && preCheckUntil == 0L) {
-                preCheckUntil = now + PRE_CHECK_MS
-                lastLookAt = 0 // look right away
-                EventLog.add(LogKind.WARN, "Nothing keeping it on: one more look before dimming")
-            } else if (canLook && !preCheckMissed && now < preCheckUntil) {
-                // Still looking: the screen stays on as it was.
-            } else {
-                preCheckUntil = 0; preCheckMissed = false
-                warnUntil = now + s.warnSec * 1000L
-                screen.setDim(true)
-                rearmWarning = false
-                lastLookAt = 0 // look right away: seeing you cancels it
-                EventLog.add(LogKind.WARN, "Dimmed: sleeping in ${s.warnSec}s unless you touch or look")
+            preCheckUntil = 0; letGoAt = 0
+        } else if (wasAwake && screenOn && s.warnBeforeSleep && !asleepHold && !pocketed && screen.canOverlay) {
+            if (letGoAt == 0L) letGoAt = now
+            val plan = SleepPlan(maxOf(letGoAt, lastTouchAt), systemTimeoutMs(), s.warnSec * 1000L)
+            hold = now < plan.holdUntil
+            if (warnUntil == 0L) {
+                // When the camera can see, look once more just before dimming: a check that just missed you, or Hand
+                // presence letting go while you watch a phone on a stand, doesn't dim it.
+                val canLook = cameraOk && !luxDark && (lastNoFramesAt == 0L || now - lastNoFramesAt > noFramesWaitMs())
+                if (now >= plan.dimAt) {
+                    preCheckUntil = 0
+                    warnUntil = plan.sleepAt
+                    screen.setDim(true)
+                    lastLookAt = 0 // look right away: seeing you cancels it
+                    EventLog.add(LogKind.WARN, "Dimmed: sleeping in ${(warnUntil - now + 500) / 1000}s unless you touch or look")
+                } else if (now >= plan.lookAt && canLook && preCheckUntil == 0L) {
+                    preCheckUntil = plan.dimAt
+                    lastLookAt = 0 // look right away
+                    EventLog.add(LogKind.WARN, "Nothing keeping it on: one more look before dimming")
+                }
             }
+        } else if (warnUntil == 0L) {
+            letGoAt = 0; preCheckUntil = 0 // in a pocket, fell asleep, or Dim first is off: no warning
         }
-        // The branch above times the last look out, but only while it runs: something that skips it (a pocket, a
-        // fell-asleep hold, Dim first switched off) mustn't leave the screen held on with nothing looking.
-        if (preCheckUntil > 0 && !reasonsAwake && (pocketed || asleepHold || !s.warnBeforeSleep || !screen.canOverlay ||
-                now > preCheckUntil + 2_000)) {
-            preCheckUntil = 0; preCheckMissed = false
-        }
+        // The screen should be off by now. Still on: another app holds it, so stop dimming it.
+        if (warnUntil > 0 && now > warnUntil + WARN_OVERTIME_MS) { endWarning(); letGoAt = 0 }
         val preChecking = preCheckUntil > 0
-        wasAwake = reasonsAwake || (warnUntil > 0 && now < warnUntil) || rearmWarning || preChecking
-        // Past the warning: let go, and undim if the screen is still on a moment later.
-        if (warnUntil > 0 && now > warnUntil + 2_000) endWarning()
-        val warning = warnUntil > 0 && now < warnUntil
-        val awake = reasonsAwake || warning || preChecking
+        val warning = warnUntil > 0 // looking for you right up to the moment it goes off
+        wasAwake = reasonsAwake || letGoAt > 0
+        val awake = reasonsAwake || warning
         // Time actually kept on (with the screen on), for the heat log's "screen kept on for N min".
         if (awake && screenOn && awakeSince == 0L) awakeSince = now else if (!awake || !screenOn) awakeSince = 0
         if (awake) releasedAt = 0 else if (releasedAt == 0L) releasedAt = now
@@ -1137,7 +1135,7 @@ class AwakeService : LifecycleService() {
             else -> ActivityInfo.SCREEN_ORIENTATION_UNSPECIFIED
         }
         // The invisible window also notices touches: needed for the warning's timing and to end a fell-asleep hold.
-        screen.apply(awake, forceOrientation, watchTouches = s.faceMode || s.warnBeforeSleep || wasAwake || asleepHold)
+        screen.apply(hold, forceOrientation, watchTouches = s.faceMode || s.warnBeforeSleep || wasAwake || asleepHold)
         // The system rotation lock: also the only thing large screens (the inner display) obey.
         if (!handsOff) screen.lockRotation(
             when (rotationMode) {
@@ -1191,7 +1189,7 @@ class AwakeService : LifecycleService() {
             ruleRotation = rule?.rotation != null,
             timerLeftSec = timerLeft,
             note = note,
-            warningSec = if (warning) ((warnUntil - now + 999) / 1000).toInt() else null,
+            warningSec = if (warning) ((warnUntil - now + 999) / 1000).toInt().coerceAtLeast(1) else null,
             asleepText = when {
                 !s.asleepMode -> null
                 asleepHold -> "Fell asleep: playback paused, screen left to sleep"
@@ -1245,7 +1243,7 @@ class AwakeService : LifecycleService() {
             s.ignoreResting && resting -> "phone resting at $t°"
             else -> "angle $t° outside ${s.tiltMin}–${s.tiltMax}°"
         }
-        "In hand" -> "phone put down (still for ${s.restSec}s)"
+        "In hand" -> "phone put down (" + (if (t != null && t <= FLAT_DEG) "lying flat and still)" else "still for ${s.restSec}s)")
         "You looked" -> "you looked away"
         "Touching" -> "no touch for ${s.faceGraceSec}s"
         "Charging" -> "unplugged"

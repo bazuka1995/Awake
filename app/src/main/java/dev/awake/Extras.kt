@@ -8,7 +8,6 @@ import kotlinx.coroutines.flow.update
 import org.json.JSONArray
 import org.json.JSONObject
 import java.util.Calendar
-import java.util.TimeZone
 import kotlin.math.PI
 import kotlin.math.acos
 import kotlin.math.asin
@@ -112,8 +111,10 @@ object Scheduler {
             val endMs = when (s.end.kind) {
                 TriggerKind.ASLEEP -> if (lastAsleepAt >= startMs) lastAsleepAt else startMs + 16 * 3_600_000L
                 else -> {
-                    val endMin = minutesOf(s.end, day, lat, lon)!!
-                    day.atMinute(endMin).let { if (it <= startMs) (day.clone() as Calendar).apply { add(Calendar.DAY_OF_YEAR, 1) }.atMinute(endMin) else it } // next day by the calendar (DST-safe)
+                    // Already past when it starts: the next day's, worked out for that day (the sun's time moves, by an
+                    // hour when the clocks change overnight).
+                    fun endOn(d: Calendar) = d.atMinute(minutesOf(s.end, d, lat, lon)!!)
+                    endOn(day).let { if (it <= startMs) endOn((day.clone() as Calendar).apply { add(Calendar.DAY_OF_YEAR, 1) }) else it }
                 }
             }
             if (nowMs < endMs) return true
@@ -141,7 +142,10 @@ object Sun {
     fun times(day: Calendar, lat: Double?, lon: Double?): Pair<Int, Int> {
         if (lat == null || lon == null) return 6 * 60 to 18 * 60 // no location yet: a reasonable guess
         val n = day.get(Calendar.DAY_OF_YEAR)
-        val tzHours = TimeZone.getDefault().getOffset(day.timeInMillis) / 3_600_000.0
+        // The offset at noon: clocks change in the small hours, so sunrise and sunset both have that day's new one,
+        // even when it's still the old one at the time in [day].
+        val noon = (day.clone() as Calendar).apply { set(Calendar.HOUR_OF_DAY, 12) }
+        val tzHours = noon.timeZone.getOffset(noon.timeInMillis) / 3_600_000.0
         fun calc(rising: Boolean): Int {
             val lngHour = lon / 15
             val t = n + ((if (rising) 6 else 18) - lngHour) / 24
@@ -166,6 +170,24 @@ object Sun {
 
     private val Double.rad get() = this * PI / 180
     private val Double.deg get() = this * 180 / PI
+}
+
+// ===================== Going to sleep =====================
+
+/**
+ * When the screen dims and sleeps once nothing keeps it on. Awake can't turn the screen off itself: it lets go, and
+ * Android's own timeout ([timeoutMs]) then starts over. So Awake lets go early enough for the dimmed seconds ([warnMs])
+ * to be the last ones of that timeout. [from]: when the last reason ended, or the last touch since (elapsedRealtime).
+ */
+class SleepPlan(from: Long, timeoutMs: Long, warnMs: Long) {
+    /** Held on until here: only when the timeout is too short for a last look and the warning. */
+    val holdUntil = from + maxOf(0, warnMs + LOOK_MS - timeoutMs)
+    val sleepAt = holdUntil + timeoutMs
+    val dimAt = sleepAt - warnMs
+    /** One more look for you, so the dimming only starts if it misses. */
+    val lookAt = dimAt - LOOK_MS
+
+    companion object { const val LOOK_MS = 3_000L }
 }
 
 // ===================== History log =====================

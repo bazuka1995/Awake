@@ -483,7 +483,7 @@ fun HandScreen(s: Settings, status: Status) = Page("Hand presence", status, hand
             add {
                 var rest by remember(s.restSec) { mutableFloatStateOf(s.restSec.toFloat()) }
                 ControlRow("Still for this long = put down", "${rest.roundToInt()} s",
-                    if (s.heldMode) null else "Used by " + users.joinToString(", "), Icons.Rounded.HourglassBottom) {
+                    "Lying flat on a table counts sooner, after 5 s." + if (s.heldMode) "" else " Used by " + users.joinToString(", ") + ".", Icons.Rounded.HourglassBottom) {
                     Slider(value = rest, onValueChange = { rest = it }, valueRange = 3f..60f, steps = 56,
                         onValueChangeFinished = { SettingsStore.update { it.copy(restSec = rest.roundToInt()) } })
                 }
