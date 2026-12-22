@@ -42,7 +42,6 @@ import kotlinx.coroutines.launch
 class AwakeService : LifecycleService() {
 
     companion object {
-        private const val CH_MIN = "status_min"
         private const val CH_LOW = "status_low"
         private const val CH_HIGH = "status_high"
         /** While Awake shows in the Essentials Island: its own channel, so you can switch just this one off in Android. */
@@ -153,6 +152,13 @@ class AwakeService : LifecycleService() {
     private var releasedAt = 0L
     /** The last look got no picture at all (camera busy or not allowed): don't retry for a while. */
     private var lastNoFramesAt = 0L
+    /** No-picture looks in a row: the wait before the next try doubles, 15 s up to 4 min. */
+    private var noFramesStreak = 0
+    private fun noFramesWaitMs() = 15_000L shl (noFramesStreak - 1).coerceIn(0, 4)
+    /** When the screen last came on: the sensors need a moment before a look can know it's dark or upright. */
+    private var screenOnAt = 0L
+    /** The light sensor says it's too dark for the camera (with a little hysteresis, see evaluate). */
+    private var luxDarkState = false
     private var lastClosedAt = 0L
     private var fgRetryDelay = 10_000L
     /** Upright enough for gravity to say which way is down, with a little hysteresis at the edges. */
@@ -203,7 +209,6 @@ class AwakeService : LifecycleService() {
     private var lookStartedAt = 0L
     private var looksToday = 0
     private var cameraMsToday = 0L
-    private var counterDay = -1
     private var nextMidnight = 0L
     // Cached so evaluate() doesn't ask other processes every second.
     private var screenTimeoutMs = 30_000L
@@ -241,6 +246,7 @@ class AwakeService : LifecycleService() {
                     keyguardLocked = getSystemService(android.app.KeyguardManager::class.java).isKeyguardLocked
                     if (!screenOn) {
                         EventLog.add(LogKind.INFO, "Screen turned on"); lastOffWhy = ""; missedLooks = 0
+                        screenOnAt = SystemClock.elapsedRealtime()
                         Island.forget() // the pills go again, in case the Island lost them meanwhile
                     }
                     screenOn = true; lastLookAt = 0; lastTouchAt = SystemClock.elapsedRealtime()
@@ -298,6 +304,9 @@ class AwakeService : LifecycleService() {
         }
         createChannel()
         goForeground()
+        if (fgRefused) return // stopping: onDestroy undoes the little set up so far
+        // A fold or unfold is a change from this, not the first configuration change of any kind.
+        lastUnfolded = unfolded
 
         val filter = IntentFilter().apply {
             addAction(Intent.ACTION_SCREEN_OFF)
@@ -312,7 +321,7 @@ class AwakeService : LifecycleService() {
 
         lifecycleScope.launch {
             SettingsStore.flow.collect { s ->
-                val cameraChanged = s.needsCamera != settings.needsCamera
+                val cameraChanged = wantsCamera(s) != wantsCamera(settings)
                 // You turned Caffeinate on (after a fell-asleep pause): that's you, awake and asking for it.
                 if (s.keepOn && !settings.keepOn) asleepHold = false
                 if (settings.islandEnabled && !s.islandEnabled) Island.remove(this@AwakeService)
@@ -329,6 +338,8 @@ class AwakeService : LifecycleService() {
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
         super.onStartCommand(intent, flags, startId)
+        // Refused the foreground: don't come back by itself (the app, a tile or the next boot starts it again).
+        if (fgRefused) { stopSelf(); return START_NOT_STICKY }
         when (intent?.action) {
             ACTION_OFF -> SettingsStore.update { it.allOff() }
             ACTION_KEEP -> SettingsStore.toggleKeepOn()
@@ -344,6 +355,7 @@ class AwakeService : LifecycleService() {
         // Started from the app, a tile or the notification: permissions may have just changed, read them afresh.
         cameraAllowed.invalidate(); apps.invalidate(); screen.invalidatePermissions()
         fgRetryDelay = 10_000L
+        lastNoFramesAt = 0; noFramesStreak = 0 // opening Awake is what lets the camera work after a restart: try again now
         goForeground()
         if (::tilt.isInitialized) evaluate()
         return START_STICKY
@@ -463,7 +475,8 @@ class AwakeService : LifecycleService() {
      * lying 85–90°).
      */
     private fun checkHeadWithPhone(r: FaceResult, now: Long) {
-        if (settings.swapSides) return // the face directions are swapped there: not calibrated
+        // The face directions are swapped there: not calibrated (and an earlier "turned with the phone" mustn't stay).
+        if (settings.swapSides) { headWithPhone = false; return }
         val turn = tilt.turnAngle ?: return // flat or face down: gravity says nothing about the turn
         val head = kotlin.math.abs(angleBetween(turn, r.headAngle + r.roll))
         val seen = cameraToScreen(r.headAngle)
@@ -565,15 +578,33 @@ class AwakeService : LifecycleService() {
     }
     private val hasCameraPermission get() = cameraAllowed.get()
 
+    /**
+     * The camera is wanted: a face feature, or Dim first's look before dimming. Once the service holds the camera type
+     * it keeps it (it costs nothing until a look): Android 14+ may not give it back while Awake is in the background,
+     * e.g. when Eye presence is switched on again from a tile, the Island or an automation.
+     */
+    private fun wantsCamera(s: Settings) = s.needsCamera || s.warnBeforeSleep ||
+        (Build.VERSION.SDK_INT >= 34 && fgTypes > 0 && fgTypes and ServiceInfo.FOREGROUND_SERVICE_TYPE_CAMERA != 0)
+
+    /** Android wouldn't let the service into the foreground (e.g. restarted in the background): stop instead of crashing. */
+    private var fgRefused = false
+
+    private fun refuseForeground(e: Exception) {
+        Log.w(TAG, "Couldn't enter the foreground", e)
+        EventLog.add(LogKind.WARN, "Android didn't let Awake start in the background: open Awake to start it again")
+        fgRefused = true
+        stopSelf()
+    }
+
     /** (Re)enters the foreground, including the camera type only when the camera is needed and allowed. */
     private fun goForeground() {
         // Read fresh here (not the 5 s cache): this runs right after the permission is granted.
-        val wantCamera = settings.needsCamera &&
+        val wantCamera = wantsCamera(settings) &&
             ContextCompat.checkSelfPermission(this, Manifest.permission.CAMERA) == PackageManager.PERMISSION_GRANTED
         // Built only when it's posted (most calls find nothing to change).
         fun n() = buildNotification(lastNotif ?: NotifContent("Awake", "Starting…", "", false, R.drawable.ic_awake))
         if (Build.VERSION.SDK_INT < 34) {
-            if (fgTypes == -1) startForeground(NOTIF_ID, n())
+            if (fgTypes == -1) try { startForeground(NOTIF_ID, n()) } catch (e: Exception) { refuseForeground(e); return }
             fgTypes = 0
             return
         }
@@ -588,8 +619,9 @@ class AwakeService : LifecycleService() {
         } catch (e: Exception) {
             // Android 14+ only lets the camera be used from here if the app was open when it started. Already in the
             // foreground without it: nothing changed, so don't post the notification again.
-            if (fgTypes != ServiceInfo.FOREGROUND_SERVICE_TYPE_SPECIAL_USE)
+            if (fgTypes != ServiceInfo.FOREGROUND_SERVICE_TYPE_SPECIAL_USE) try {
                 ServiceCompat.startForeground(this, NOTIF_ID, n, ServiceInfo.FOREGROUND_SERVICE_TYPE_SPECIAL_USE)
+            } catch (e2: Exception) { refuseForeground(e2); return }
             fgTypes = ServiceInfo.FOREGROUND_SERVICE_TYPE_SPECIAL_USE
             if (wantCamera) cameraNote = "Open the Awake app once to let it use the camera."
         }
@@ -612,6 +644,7 @@ class AwakeService : LifecycleService() {
         // not darkness and not "nobody there": say so, and try again later.
         if (r.noFrames) {
             lastNoFramesAt = now
+            noFramesStreak++
             if (preCheckUntil > 0) preCheckMissed = true // can't look: dim as usual
             cameraNote = "Couldn't open the camera: another app may be using it" +
                 if (Build.VERSION.SDK_INT < 34) " (or open Awake once after a restart)" else ""
@@ -619,7 +652,7 @@ class AwakeService : LifecycleService() {
             return
         }
         cameraNote = null // a look came back: the camera works again
-        lastNoFramesAt = 0
+        lastNoFramesAt = 0; noFramesStreak = 0
         // "Missed" = this look didn't renew the sighting (nobody, or eyes shut when they must be open): retry soon.
         lastLookMissed = !(r.found && (r.eyesOpen || !settings.requireEyesOpen))
         if (lastLookMissed) missedLooks++ else missedLooks = 0
@@ -702,7 +735,7 @@ class AwakeService : LifecycleService() {
         // Camera use today, and the battery guard.
         if (wallNow >= nextMidnight) {
             val c = java.util.Calendar.getInstance()
-            counterDay = c.get(java.util.Calendar.DAY_OF_YEAR); looksToday = 0; cameraMsToday = 0
+            looksToday = 0; cameraMsToday = 0
             c.set(java.util.Calendar.HOUR_OF_DAY, 0); c.set(java.util.Calendar.MINUTE, 0); c.set(java.util.Calendar.SECOND, 0)
             c.set(java.util.Calendar.MILLISECOND, 0); c.add(java.util.Calendar.DAY_OF_YEAR, 1)
             nextMidnight = c.timeInMillis
@@ -720,7 +753,7 @@ class AwakeService : LifecycleService() {
         updateHeat(now, base.keepOn)
         // Camera allowed now but the service was started without camera access (after a restart, from the background):
         // ask again while the screen is on, less and less often (opening Awake asks straight away).
-        if (screenOn && settings.needsCamera && hasCameraPermission && !cameraUsable && now - lastFgRetryAt > fgRetryDelay) {
+        if (screenOn && wantsCamera(settings) && hasCameraPermission && !cameraUsable && now - lastFgRetryAt > fgRetryDelay) {
             lastFgRetryAt = now
             fgRetryDelay = (fgRetryDelay * 2).coerceAtMost(10 * 60_000L)
             goForeground()
@@ -732,7 +765,9 @@ class AwakeService : LifecycleService() {
         val rulesLive = s.rulesLive
         // Asked each time rather than remembered from the unlock broadcast: that broadcast doesn't always arrive (on
         // 16 Dec it was missed, and app rules were ignored for 23 minutes as if the phone were still locked).
-        keyguardLocked = screenOn && keyguard.isKeyguardLocked
+        // Only with the screen on: off, nobody sees the lock state, and keeping the last one saves rebuilding the
+        // notification's buttons twice for every glance at the lock screen.
+        if (screenOn) keyguardLocked = keyguard.isKeyguardLocked
         // Not on the lock screen: the last app before the screen went off isn't what you're looking at.
         val polled = if (rulesLive && screenOn && !keyguardLocked) apps.poll() else null
         // Split screen: if either app has a rule, it applies.
@@ -743,7 +778,7 @@ class AwakeService : LifecycleService() {
         // Follow face coming back into effect (e.g. reopening a Face app): the direction it remembers may be long
         // stale and you may not turn the phone again, so start fresh from gravity and look soon.
         val faceNow = rotationMode == RotationMode.FACE
-        if (faceNow && !faceModeWasOn) { headAngle = null; pendingHead = null; pendingCount = 0; lastLookAt = 0; steadyLooks = 0 }
+        if (faceNow && !faceModeWasOn) { headAngle = null; headWithPhone = false; pendingHead = null; pendingCount = 0; lastLookAt = 0; steadyLooks = 0 }
         faceModeWasOn = faceNow
         val appLabel = pkg?.let { apps.label(it) }
         val rulePkg = pkg?.takeIf { rule != null }
@@ -788,7 +823,10 @@ class AwakeService : LifecycleService() {
 
         // Too dark for the camera: the light sensor says so before looking, or the last look came back black.
         val lux = tilt.lux
-        val luxDark = lux != null && lux < DARK_LUX
+        // A dim room's light sensor wanders around the line (it moves with what's on screen): only light a little above
+        // it ends "dark", so it doesn't flip every few seconds where the camera can't confirm it.
+        luxDarkState = lux != null && lux < (if (luxDarkState) DARK_LUX + 2f else DARK_LUX)
+        val luxDark = luxDarkState
         // Dark by the light sensor counts like a dark look: it holds until a look says otherwise, so "Dark, in hand"
         // doesn't drop for a second when the light comes up a little (only when the camera can look to check).
         if (luxDark && cameraOk) lastTooDarkAt = now
@@ -897,7 +935,7 @@ class AwakeService : LifecycleService() {
         else if (wasAwake && screenOn && s.warnBeforeSleep && !asleepHold && !pocketed && warnUntil == 0L && screen.canOverlay) {
             // When the camera can see, look once more first and dim only if that misses (or takes too long): a check
             // that just missed you, or Hand presence letting go while you watch a phone on a stand, doesn't dim it.
-            val canLook = cameraOk && !luxDark && lastNoFramesAt == 0L
+            val canLook = cameraOk && !luxDark && (lastNoFramesAt == 0L || now - lastNoFramesAt > noFramesWaitMs())
             if (now - lastTouchAt <= systemTimeoutMs() - s.warnSec * 1000L) {
                 rearmWarning = true // touched too recently for the phone's own timeout to be near: warn when it is
             } else if (canLook && preCheckUntil == 0L) {
@@ -914,6 +952,12 @@ class AwakeService : LifecycleService() {
                 lastLookAt = 0 // look right away: seeing you cancels it
                 EventLog.add(LogKind.WARN, "Dimmed: sleeping in ${s.warnSec}s unless you touch or look")
             }
+        }
+        // The branch above times the last look out, but only while it runs: something that skips it (a pocket, a
+        // fell-asleep hold, Dim first switched off) mustn't leave the screen held on with nothing looking.
+        if (preCheckUntil > 0 && !reasonsAwake && (pocketed || asleepHold || !s.warnBeforeSleep || !screen.canOverlay ||
+                now > preCheckUntil + 2_000)) {
+            preCheckUntil = 0; preCheckMissed = false
         }
         val preChecking = preCheckUntil > 0
         wasAwake = reasonsAwake || (warnUntil > 0 && now < warnUntil) || rearmWarning || preChecking
@@ -944,7 +988,7 @@ class AwakeService : LifecycleService() {
         if (!handsOff && rotationHandsOffUntil > 0) {
             rotationHandsOffUntil = 0
             // Follow face didn't look during the pause: start fresh from gravity and look now.
-            headAngle = null; pendingHead = null; pendingCount = 0; lastLookAt = 0; steadyLooks = 0
+            headAngle = null; headWithPhone = false; pendingHead = null; pendingCount = 0; lastLookAt = 0; steadyLooks = 0
             EventLog.add(LogKind.ROTATE, "Taking rotation back over (${rotationMode.label})")
         }
 
@@ -1003,14 +1047,17 @@ class AwakeService : LifecycleService() {
             lastLookAt + (if (luxDark) maxOf(s.faceIntervalSec, 15) else s.faceIntervalSec) * warm * 1000L
         var dueAt = minOf(presenceDue, rotationDue, asleepDue)
         // The camera couldn't be opened last time (busy, or not allowed yet): wait a bit before trying again.
-        if (lastNoFramesAt > 0) dueAt = maxOf(dueAt, lastNoFramesAt + 15_000)
+        if (lastNoFramesAt > 0) dueAt = maxOf(dueAt, lastNoFramesAt + noFramesWaitMs())
         // Calibration recording (automation "debug_looks"): a look every second.
         val debugLooks = now < debugLooksUntil
         if (debugLooks) dueAt = minOf(dueAt, lastLookAt + 1_000)
         val looking = lookForAwake || lookForRotation || lookForAsleep || debugLooks
         // Too dark by the light sensor: only the sleep check still tries (two black frames end it at once).
         val darkBlocks = luxDark && !lookForAsleep
-        if (screenOn && cameraOk && !darkBlocks && looking && !face.isLooking && now >= dueAt) {
+        // Just turned on: the sensors restart with the screen, and until their first readings a look can't know it's
+        // dark (a glance at the clock in a dark bedroom) or upright enough for gravity. They take a fraction of a second.
+        val sensorsWarming = now - screenOnAt < 1_500 && (t == null || lux == null)
+        if (screenOn && cameraOk && !darkBlocks && !sensorsWarming && looking && !face.isLooking && now >= dueAt) {
             lastLookAt = now
             lookStartedAt = now
             recentLooks.addLast(now)
@@ -1021,7 +1068,7 @@ class AwakeService : LifecycleService() {
         // Follow face: the last direction seen. When the camera can't tell (no face, too dark), keep it: only fall back to
         // gravity before the first sighting, or once that sighting is old and the phone has been turned since.
         if (headAngle != null && now - headSeenAt >= HEAD_MEMORY_MS && tilt.lastTurnAt > headSeenAt) {
-            headAngle = null; pendingHead = null; pendingCount = 0 // old and the phone moved since: start again from gravity
+            headAngle = null; headWithPhone = false; pendingHead = null; pendingCount = 0 // old and the phone moved since: start again from gravity
         }
         if (gravityRules) { headAngle = uprightGravityAngle(); pendingHead = null; pendingCount = 0 }
         // Directions are in the display's own rotation units (0 = its natural way up). Tablets and some inner screens
@@ -1079,7 +1126,10 @@ class AwakeService : LifecycleService() {
             !screen.canOverlay && rotationMode != RotationMode.SYSTEM -> "Allow \"Display over other apps\" for rotation control."
             rulesLive && !apps.permitted -> "Allow \"Usage access\" in Settings so app rules know which app is open."
             s.needsCamera && !hasCameraPermission -> "Camera permission is needed for face features."
-            else -> cameraNote
+            // Camera trouble only matters while a face feature wants it (not after they're switched off, nor for Dim
+            // first's single look, which just dims without it).
+            s.needsCamera -> cameraNote
+            else -> null
         }
         val status = Status(
             running = true,
@@ -1204,12 +1254,13 @@ class AwakeService : LifecycleService() {
     // ----- Status notification -----
 
     /**
-     * A channel's importance can't change after it's made, so there is one per look:
-     * no status bar icon (min), low (Silent section) and high (top of the shade, still silent).
+     * A channel's importance can't change after it's made, so there is one per look: low (Silent section), high
+     * (top of the shade, still silent, with the status bar icon) and the Island's (the smallest Android allows).
      */
     private fun createChannel() {
         val nm = getSystemService(NotificationManager::class.java)
         nm.deleteNotificationChannel("awake") // from earlier versions
+        nm.deleteNotificationChannel("status_min") // no longer used (it showed as an empty channel in Android's settings)
         fun channel(id: String, name: String, importance: Int, desc: String) = NotificationChannel(id, name, importance).apply {
             setShowBadge(false)
             setSound(null, null)
@@ -1217,8 +1268,6 @@ class AwakeService : LifecycleService() {
             description = desc
         }
         nm.createNotificationChannels(listOf(
-            channel(CH_MIN, "Status (no status bar icon)", NotificationManager.IMPORTANCE_MIN,
-                "Used while the status bar icon is hidden"),
             channel(CH_LOW, "Status (low priority)", NotificationManager.IMPORTANCE_LOW,
                 "In the Silent section of the shade"),
             channel(CH_HIGH, "Status (high priority)", NotificationManager.IMPORTANCE_DEFAULT,
@@ -1270,7 +1319,7 @@ class AwakeService : LifecycleService() {
         }
         // Details only when they're shown (not with "Show details" off, nor in a Live Update): otherwise a change there
         // would rebuild a notification that looks the same.
-        val showDetails = s.notifDetails && !(s.notifLiveUpdate && caffeinated)
+        val showDetails = s.notifDetails && !(s.notifLiveUpdate && caffeinated) && !s.islandEnabled
         val lines = if (!showDetails) emptyList() else buildList {
             if (overarching == null) {
                 add(if (st.reasons.isNotEmpty()) "Kept on by: ${st.reasons.joinToString(", ")}" else "Nothing is keeping it on (sleeps after ${screenTimeoutText()})")
@@ -1335,13 +1384,15 @@ class AwakeService : LifecycleService() {
             title = title, body = short, keepOn = caffeinated, eyes = s.faceMode,
             rotation = AwakeService.defaultRotation(this).label,
         ))
-        // Rebuild only when something shown changes (text, look settings, or the buttons' labels).
-        val key = listOf(n, s.islandEnabled, s.notifIcon, s.notifStateIcon, s.notifDetails, s.notifButtons,
-            s.notifOnLockScreen, s.notifLiveUpdate, base.keepOn, base.timerEndsAt,
-            keyguardLocked)
+        lastNotif = n
+        // Rebuild only when something shown changes (text, look settings, or the buttons' labels). In the Island the
+        // notification is the same placeholder whatever happens; the lock state only matters where there are buttons.
+        val usesActions = s.notifButtons || base.keepOn
+        val key: Any = if (s.islandEnabled) "island" else listOf(n, s.notifIcon, s.notifStateIcon, s.notifDetails,
+            s.notifButtons, s.notifOnLockScreen, s.notifLiveUpdate, base.keepOn, base.timerEndsAt,
+            keyguardLocked.takeIf { usesActions })
         if (key == lastNotifKey) return
         lastNotifKey = key
-        lastNotif = n
         getSystemService(NotificationManager::class.java).notify(NOTIF_ID, buildNotification(n))
     }
 
@@ -1406,7 +1457,6 @@ class AwakeService : LifecycleService() {
             .setVisibility(if (s.notifOnLockScreen) NotificationCompat.VISIBILITY_PUBLIC else NotificationCompat.VISIBILITY_SECRET)
             .setPriority(
                 when (channel) {
-                    CH_MIN -> NotificationCompat.PRIORITY_MIN
                     CH_HIGH -> NotificationCompat.PRIORITY_DEFAULT
                     else -> NotificationCompat.PRIORITY_LOW
                 }
