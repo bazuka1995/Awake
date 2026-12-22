@@ -54,9 +54,10 @@ import java.util.Date
 /** Home screen widget: what's keeping the screen on, with keep-on, Eye presence and rotation buttons. */
 class AwakeWidget : GlanceAppWidget() {
     // Short (buttons only) and tall (with the rotation and face lines); narrow ones drop the button labels.
+    // (Content only tells 200 dp wide and 170 dp tall apart: every size here is drawn on each update.)
     override val sizeMode = SizeMode.Responsive(setOf(
-        DpSize(110.dp, 100.dp), DpSize(200.dp, 100.dp), DpSize(300.dp, 100.dp),
-        DpSize(110.dp, 170.dp), DpSize(200.dp, 170.dp), DpSize(300.dp, 170.dp),
+        DpSize(110.dp, 100.dp), DpSize(200.dp, 100.dp),
+        DpSize(110.dp, 170.dp), DpSize(200.dp, 170.dp),
     ))
 
     override suspend fun provideGlance(context: Context, id: GlanceId) {
@@ -100,15 +101,13 @@ private fun widgetModel(context: Context, s: Settings, st: Status): WidgetModel 
     val usesFace = s.faceMode || st.rotationMode == RotationMode.FACE
     // To the minute, so it doesn't change every second; within the last minute it says "just now".
     val justNow = st.faceSecondsAgo != null && st.faceSecondsAgo < 60
-    val lastSeen = st.faceSecondsAgo?.takeIf { !justNow }?.let {
-        DateFormat.getTimeInstance(DateFormat.SHORT).format(Date((System.currentTimeMillis() - it * 1000L) / 60_000 * 60_000))
-    }
-    val checking = when {
-        st.heat?.contains("paused") == true -> "paused, phone hot"
-        st.batteryGuardReason != null -> "paused (${st.batteryGuardReason.lowercase()})"
-        st.dark -> "paused, too dark"
-        st.nextLookSec != null -> "checking"
-        else -> "not needed right now"
+    val lastSeen = st.faceSeenAt?.takeIf { !justNow }?.let { DateFormat.getTimeInstance(DateFormat.SHORT).format(Date(it)) }
+    // Only what lasts: "checking" came and went with every touch, faster than the widget is redrawn.
+    val paused = when {
+        st.heat?.contains("paused") == true -> " · paused, phone hot"
+        st.batteryGuardReason != null -> " · paused (${st.batteryGuardReason.lowercase()})"
+        st.dark -> " · paused, too dark"
+        else -> ""
     }
     return WidgetModel(
         awake = awake,
@@ -133,7 +132,7 @@ private fun widgetModel(context: Context, s: Settings, st: Status): WidgetModel 
             }
         },
         faceLine = if (!st.running || !usesFace) null
-            else (if (justNow) "Saw you just now" else lastSeen?.let { "Saw you at $it" } ?: "Haven't seen you yet") + " · $checking",
+            else (if (justNow) "Saw you just now" else lastSeen?.let { "Saw you at $it" } ?: "Haven't seen you yet") + paused,
         rotationShort = if (!st.running) null else when (st.rotationMode) {
             RotationMode.SYSTEM -> "System"
             RotationMode.AUTO -> "Auto-rotate"

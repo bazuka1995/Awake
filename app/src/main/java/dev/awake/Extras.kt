@@ -1,8 +1,10 @@
 package dev.awake
 
 import androidx.core.content.edit
+import android.annotation.SuppressLint
 import android.content.Context
 import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.update
 import org.json.JSONArray
 import org.json.JSONObject
 import java.util.Calendar
@@ -245,33 +247,39 @@ object EventLog {
     // One writer thread, so saves land in order and a clear can't be undone by an older save.
     private val saver = android.os.Handler(android.os.Looper.getMainLooper())
     private val writer = java.util.concurrent.Executors.newSingleThreadExecutor()
-    private var savePending = false
-    private val saveSoon = Runnable { savePending = false; val list = entries.value; writer.execute { write(list) } }
+    private val savePending = java.util.concurrent.atomic.AtomicBoolean(false)
+    private val saveSoon = Runnable { savePending.set(false); val list = entries.value; writer.execute { write(list) } }
 
+    /** From any thread (Drive backups log from theirs): an entry added at the same moment isn't lost. */
     fun add(kind: LogKind, text: String) {
-        entries.value = (listOf(LogEntry(System.currentTimeMillis(), kind, text)) + entries.value).take(MAX)
+        val e = LogEntry(System.currentTimeMillis(), kind, text)
+        entries.update { (listOf(e) + it).take(MAX) }
         if (Diag.on) Diag.d("History", text)
         // At most 10 s after the first unsaved entry (a steady trickle can't keep putting it off).
-        if (!savePending) { savePending = true; saver.postDelayed(saveSoon, 10_000) }
+        if (savePending.compareAndSet(false, true)) saver.postDelayed(saveSoon, 10_000)
     }
 
     /** Save now (the service is stopping), and wait briefly for it. */
     fun flush() {
-        saver.removeCallbacks(saveSoon); savePending = false
+        saver.removeCallbacks(saveSoon); savePending.set(false)
         val list = entries.value
         runCatching { writer.submit { write(list) }.get(2, java.util.concurrent.TimeUnit.SECONDS) }
     }
 
+    // Written and waited for here, on the writer thread: apply() would leave the write for Android to finish on the
+    // main thread when the service stops (and flush() wouldn't really wait for it).
+    @SuppressLint("ApplySharedPref")
     private fun write(list: List<LogEntry>) {
         val a = JSONArray()
         list.forEach { a.put(JSONObject().put("t", it.at).put("k", it.kind.name).put("x", it.text)) }
-        context?.getSharedPreferences("awake_log", Context.MODE_PRIVATE)?.edit { putString("log", a.toString()) }
+        context?.getSharedPreferences("awake_log", Context.MODE_PRIVATE)?.edit(commit = true) { putString("log", a.toString()) }
     }
 
+    @SuppressLint("ApplySharedPref")
     fun clear() {
-        saver.removeCallbacks(saveSoon); savePending = false
+        saver.removeCallbacks(saveSoon); savePending.set(false)
         entries.value = emptyList()
         val c = context
-        writer.execute { c?.getSharedPreferences("awake_log", Context.MODE_PRIVATE)?.edit { clear() } }
+        writer.execute { c?.getSharedPreferences("awake_log", Context.MODE_PRIVATE)?.edit(commit = true) { clear() } }
     }
 }

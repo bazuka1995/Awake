@@ -122,8 +122,18 @@ class ScreenController(private val context: Context) {
                 expectAccel = null
                 expectUser = null
                 if (saved.contains("accel")) {
-                    SysSettings.System.putInt(cr, SysSettings.System.ACCELEROMETER_ROTATION, saved.getInt("accel", 1))
-                    SysSettings.System.putInt(cr, SysSettings.System.USER_ROTATION, saved.getInt("user", 0))
+                    val accel = saved.getInt("accel", 1)
+                    val user = saved.getInt("user", 0)
+                    // Android re-reads these on its own thread, possibly between two writes: back to a lock, set its
+                    // direction first (ignored while auto-rotate is on); back to auto-rotate, switch that on first. Either
+                    // way the screen turns once, not to an in-between direction and then again.
+                    if (accel == 0) {
+                        SysSettings.System.putInt(cr, SysSettings.System.USER_ROTATION, user)
+                        SysSettings.System.putInt(cr, SysSettings.System.ACCELEROMETER_ROTATION, accel)
+                    } else {
+                        SysSettings.System.putInt(cr, SysSettings.System.ACCELEROMETER_ROTATION, accel)
+                        SysSettings.System.putInt(cr, SysSettings.System.USER_ROTATION, user)
+                    }
                     saved.edit { clear() }
                 }
                 return
@@ -137,12 +147,13 @@ class ScreenController(private val context: Context) {
                 }
             }
             val wantAccel = if (rotation == AUTO_ROTATE) 1 else 0
+            // The direction before the lock (it's ignored while auto-rotate is still on): Android re-reads these on its
+            // own thread, and in between it would lock to the old direction first, turning the screen twice.
+            if (rotation != AUTO_ROTATE && SysSettings.System.getInt(cr, SysSettings.System.USER_ROTATION, -1) != rotation) {
+                SysSettings.System.putInt(cr, SysSettings.System.USER_ROTATION, rotation)
+            }
             if (SysSettings.System.getInt(cr, SysSettings.System.ACCELEROMETER_ROTATION, 1) != wantAccel) {
                 SysSettings.System.putInt(cr, SysSettings.System.ACCELEROMETER_ROTATION, wantAccel)
-            }
-            if (rotation == AUTO_ROTATE) return
-            if (SysSettings.System.getInt(cr, SysSettings.System.USER_ROTATION, -1) != rotation) {
-                SysSettings.System.putInt(cr, SysSettings.System.USER_ROTATION, rotation)
             }
         } catch (e: Exception) {
             android.util.Log.w("Awake", "rotation lock failed", e)

@@ -13,7 +13,9 @@ import android.os.Process
  */
 class ForegroundApp(private val context: Context) {
     private val usm = context.getSystemService(UsageStatsManager::class.java)
-    private var since = System.currentTimeMillis() - 60 * 60_000L // first poll: the last hour, to find the current app
+    /** Events up to here are read. 0: none yet (or reset), so the next poll looks back [lookBack] to find the app. */
+    private var since = 0L
+    private var lookBack = 60 * 60_000L // the first poll: the last hour
     private val labels = HashMap<String, String>()
 
     var current: String? = null; private set
@@ -34,9 +36,22 @@ class ForegroundApp(private val context: Context) {
     /** Apps on screen now, newest first: more than one in split screen. */
     var onScreen: List<String> = emptyList(); private set
 
+    /**
+     * The screen went off: polling stops until it's on and unlocked again, and the next poll shouldn't read the whole
+     * night's events in one go. Every activity pauses now and logs a fresh resume on unlock, so nothing is missed.
+     */
+    fun reset() {
+        activities.clear()
+        since = 0L
+        lookBack = 10 * 60_000L
+    }
+
     fun poll(): String? {
         if (!permitted) { current = null; onScreen = emptyList(); return null }
         val now = System.currentTimeMillis()
+        // The clock was set back: what was seen would all look newer than anything to come. Start afresh.
+        if (since != 0L && now < since - 60_000) { activities.clear(); since = 0L }
+        if (since == 0L) since = now - lookBack
         // Events are stored a moment after their timestamp: look back a few seconds so one that landed late is
         // still seen. Each activity keeps only its newest event.
         val events = usm.queryEvents(since - 5_000, now)

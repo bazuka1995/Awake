@@ -24,7 +24,8 @@ import com.google.mlkit.vision.common.InputImage
 import com.google.mlkit.vision.face.FaceDetection
 import com.google.mlkit.vision.face.FaceDetectorOptions
 import java.util.concurrent.Executors
-import java.util.concurrent.atomic.AtomicBoolean
+import java.util.concurrent.TimeUnit
+import java.util.concurrent.atomic.AtomicInteger
 
 data class FaceResult(
     val found: Boolean,
@@ -43,6 +44,8 @@ data class FaceResult(
     val noFrames: Boolean = false,
     /** The face's own tilt in the picture (ML Kit's roll), degrees. */
     val roll: Float = 0f,
+    /** The camera couldn't be set up at all (no front camera, CameraX failed): what to tell you. Comes with [noFrames]. */
+    val error: String? = null,
 )
 
 /**
@@ -85,15 +88,20 @@ class FaceWatcher(private val context: Context, private val onResult: (FaceResul
 
     private var provider: ProcessCameraProvider? = null
     private var bound = false
-    private val looking = AtomicBoolean(false)
+    /**
+     * The look in progress (its [generation]), 0 when none. A frame or a timeout carries the look it belongs to, so a
+     * late one from a look that already ended can't end the next look (and close the camera it just opened).
+     */
+    private val active = AtomicInteger(0)
+    /** The look the pending timeout belongs to (main thread). */
+    private var timeoutGen = 0
     @Volatile private var frames = 0
     @Volatile private var brightest = 0
     @Volatile private var lastExtra = 0
     /** Counts looks (main thread), so a finished look's cleanup never touches the next one. */
     @Volatile private var generation = 0
-    var onError: ((String) -> Unit)? = null
 
-    val isLooking get() = looking.get()
+    val isLooking get() = active.get() != 0
 
     init {
         registry.currentState = Lifecycle.State.CREATED
@@ -126,16 +134,17 @@ class FaceWatcher(private val context: Context, private val onResult: (FaceResul
                 then()
             } catch (e: Exception) {
                 Log.w(TAG, "camera bind failed", e)
-                looking.set(false)
-                onError?.invoke("Camera unavailable: ${e.message}")
+                // Reported like a look that got no picture, so the service waits (longer each time) before trying again.
+                val gen = active.getAndSet(0)
+                if (gen != 0) onResult(FaceResult(false, false, lastExtra, noFrames = true, error = "Camera unavailable: ${e.message}"))
             }
         }, ContextCompat.getMainExecutor(context))
     }
 
     /** Opens the camera for one look. Must be called on the main thread. */
     fun look(eyes: Boolean = true, hint: Int? = null) {
-        if (!looking.compareAndSet(false, true)) return
-        generation++
+        if (active.get() != 0) return
+        val gen = ++generation
         needEyes = eyes
         this.hint = hint
         sweptAll = false
@@ -144,28 +153,32 @@ class FaceWatcher(private val context: Context, private val onResult: (FaceResul
         darkFrames = 0
         washedFrames = 0
         brightest = 0
+        active.set(gen) // last: frames only count for this look once everything above is reset for it
         bind {
-            if (!looking.get()) return@bind // cancelled (screen off) while the camera was being set up
+            if (active.get() != gen) return@bind // cancelled (screen off) while the camera was being set up
             registry.currentState = Lifecycle.State.RESUMED // opens the camera
+            main.removeCallbacks(timeout) // an earlier look's, if its cleanup hasn't run yet
+            timeoutGen = gen
             main.postDelayed(timeout, LOOK_TIMEOUT_MS)
         }
     }
 
     private val timeout = Runnable {
+        val gen = timeoutGen
         // Ran out of time with a closed-eye sighting in hand: that's the answer.
-        closedResult?.let { finish(it); return@Runnable }
+        closedResult?.let { finish(it, gen); return@Runnable }
         // No frame got as far as being looked at: the camera never delivered (busy, or not allowed). That isn't darkness.
         val analysed = frames > SKIP_FRAMES
         finish(FaceResult(false, false, lastExtra, tooDark = analysed && brightest < DARK_LUMA, brightness = brightest,
-            noFrames = frames == 0))
+            noFrames = frames == 0), gen)
     }
 
-    private fun finish(r: FaceResult) {
-        val g = generation // read before letting go: a new look can only start after that
-        if (!looking.compareAndSet(true, false)) return
+    /** Ends look [gen] with [r], unless that look is already over. */
+    private fun finish(r: FaceResult, gen: Int) {
+        if (!active.compareAndSet(gen, 0)) return
         main.post {
             // A new look may have started in between: then the camera and its timeout are that look's now.
-            if (g == generation) {
+            if (gen == generation) {
                 main.removeCallbacks(timeout)
                 if (registry.currentState.isAtLeast(Lifecycle.State.STARTED)) {
                     registry.currentState = Lifecycle.State.CREATED // closes the camera
@@ -177,7 +190,7 @@ class FaceWatcher(private val context: Context, private val onResult: (FaceResul
 
     fun cancel() {
         main.removeCallbacks(timeout)
-        looking.set(false)
+        active.set(0)
         if (registry.currentState.isAtLeast(Lifecycle.State.STARTED)) {
             registry.currentState = Lifecycle.State.CREATED
         }
@@ -196,7 +209,8 @@ class FaceWatcher(private val context: Context, private val onResult: (FaceResul
     @OptIn(ExperimentalGetImage::class)
     private fun analyze(proxy: ImageProxy) {
         try {
-            if (!looking.get()) return
+            val gen = active.get() // the look this frame belongs to
+            if (gen == 0) return
             val media = proxy.image ?: return
             val base = proxy.imageInfo.rotationDegrees
             frames++
@@ -207,7 +221,7 @@ class FaceWatcher(private val context: Context, private val onResult: (FaceResul
             // Black frames (covered camera, pitch dark): no face can be found, so don't run the detector, and stop early.
             // Merely dim frames still get the detector: a face lit by the screen can be found in them.
             if (luma < BLACK_LUMA) {
-                if (++darkFrames >= 2) finish(FaceResult(false, false, lastExtra, tooDark = true, brightness = brightest))
+                if (++darkFrames >= 2) finish(FaceResult(false, false, lastExtra, tooDark = true, brightness = brightest), gen)
                 return
             }
             // Washed-out frames (lying flat under ceiling lights, the exposure still set for a darker room from the last
@@ -226,7 +240,8 @@ class FaceWatcher(private val context: Context, private val onResult: (FaceResul
                 else listOfNotNull(lastExtra, hint).distinct()
             for (extra in order) {
                 val image = InputImage.fromMediaImage(media, (base + extra) % 360)
-                val faces = Tasks.await(detector.process(image))
+                // Bounded: a detector call that never returns would otherwise hold up every later frame and look.
+                val faces = Tasks.await(detector.process(image), 2, TimeUnit.SECONDS)
                 val face = faces.maxByOrNull { it.boundingBox.width() * it.boundingBox.height() } ?: continue
                 lastExtra = extra
                 val eyes = listOfNotNull(face.leftEyeOpenProbability, face.rightEyeOpenProbability)
@@ -244,14 +259,14 @@ class FaceWatcher(private val context: Context, private val onResult: (FaceResul
                     roll = face.headEulerAngleZ)
                 // Eyes read as closed (a blink, or looking down at a phone lying flat): try the look's other frames for
                 // an open reading before saying so. Falling asleep still gets "closed" when every frame agrees.
-                if (!eyesOpen && !lastFrame) { closedResult = result; return }
-                finish(result)
+                if (!eyesOpen && !lastFrame) { if (active.get() == gen) closedResult = result; return }
+                finish(result, gen)
                 return
             }
             if (lastFrame) {
-                closedResult?.let { finish(it); return }
+                closedResult?.let { finish(it, gen); return }
                 Diag.d(TAG, "no face, brightest frame $brightest, $washedFrames washed out")
-                finish(FaceResult(false, false, lastExtra, tooDark = brightest < DARK_LUMA, brightness = brightest))
+                finish(FaceResult(false, false, lastExtra, tooDark = brightest < DARK_LUMA, brightness = brightest), gen)
             }
         } catch (e: Exception) {
             Log.w(TAG, "face detection failed", e)

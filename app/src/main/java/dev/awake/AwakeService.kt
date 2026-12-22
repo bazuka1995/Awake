@@ -217,6 +217,11 @@ class AwakeService : LifecycleService() {
     private val timeoutObserver = object : android.database.ContentObserver(Handler(Looper.getMainLooper())) {
         override fun onChange(selfChange: Boolean) { readScreenTimeout() }
     }
+    // Active schedules, worked out once a minute (see evaluate).
+    private var schedulesActive: List<Schedule> = emptyList()
+    private var schedulesMinute = -1L
+    private var schedulesFor: Settings? = null
+    private var schedulesAsleepAt = -1L
     // For the history log.
     private var activeScheduleIds: Set<String> = emptySet()
     private var schedulesSeen = false
@@ -234,6 +239,7 @@ class AwakeService : LifecycleService() {
                 Intent.ACTION_SCREEN_OFF -> {
                     if (screenOn) EventLog.add(LogKind.OFF, "Screen turned off" + if (wasAwake) "" else lastOffWhy)
                     screenOn = false; face.cancel(); lookStartedAt = 0; endWarning(); asleepHold = false; eyesClosedSince = 0; rearmWarning = false; lookedUntil = 0
+                    apps.reset()
                     preCheckUntil = 0; preCheckMissed = false
                     // You turned the screen off: Caffeinate (and its timer) ends with it, if you want that.
                     val s = SettingsStore.value
@@ -289,7 +295,7 @@ class AwakeService : LifecycleService() {
         settings = SettingsStore.value
         screen = ScreenController(this)
         tilt = TiltWatcher(this)
-        face = FaceWatcher(this, ::onFace).also { it.onError = { msg -> cameraNote = msg } }
+        face = FaceWatcher(this, ::onFace)
         apps = ForegroundApp(this)
         screen.onTouch = ::onUserTouch
         screen.onUserRotation = ::onUserRotation
@@ -646,8 +652,8 @@ class AwakeService : LifecycleService() {
             lastNoFramesAt = now
             noFramesStreak++
             if (preCheckUntil > 0) preCheckMissed = true // can't look: dim as usual
-            cameraNote = "Couldn't open the camera: another app may be using it" +
-                if (Build.VERSION.SDK_INT < 34) " (or open Awake once after a restart)" else ""
+            cameraNote = r.error ?: ("Couldn't open the camera: another app may be using it" +
+                if (Build.VERSION.SDK_INT < 34) " (or open Awake once after a restart)" else "")
             evaluate()
             return
         }
@@ -712,9 +718,16 @@ class AwakeService : LifecycleService() {
             return
         }
 
-        // Schedules: what's active now changes the settings on top of yours.
-        val activeSchedules = if (base.schedulesOn)
-            base.schedules.filter { Scheduler.isActive(it, wallNow, base.lat, base.lon, lastAsleepAt) } else emptyList()
+        // Schedules: what's active now changes the settings on top of yours. Starts and ends fall on whole minutes, so
+        // the answer only changes with the minute, the settings or a fell-asleep (no calendar and sun maths every second).
+        val activeSchedules = if (!base.schedulesOn) emptyList() else {
+            val minute = wallNow / 60_000
+            if (minute != schedulesMinute || base !== schedulesFor || lastAsleepAt != schedulesAsleepAt) {
+                schedulesActive = base.schedules.filter { Scheduler.isActive(it, wallNow, base.lat, base.lon, lastAsleepAt) }
+                schedulesMinute = minute; schedulesFor = base; schedulesAsleepAt = lastAsleepAt
+            }
+            schedulesActive
+        }
         val ids = activeSchedules.map { it.id }.toSet()
         if (ids != activeScheduleIds) {
             activeSchedules.filter { it.id !in activeScheduleIds }.forEach { EventLog.add(LogKind.SCHEDULE, "Schedule \"${it.name}\" " + if (schedulesSeen) "started" else "is on") }
@@ -1149,6 +1162,7 @@ class AwakeService : LifecycleService() {
             phoneFlat = t != null && t !in 35..145,
             motionThreshold = tilt.threshold,
             faceSecondsAgo = if (lastFaceAt > 0) ((now - lastFaceAt) / 1000).toInt() else null,
+            faceSeenAt = lastFaceWall.takeIf { lastFaceAt > 0 },
             faceHoldSec = if (s.faceMode && faceRecent) ((faceSeenUntil - now + 999) / 1000).toInt() else null,
             eyesOpen = eyesOpen,
             headAngle = headAngle,
@@ -1194,8 +1208,10 @@ class AwakeService : LifecycleService() {
             status.warningSec != null, status.orientationLabel, base.keepOn, base.faceMode, base.rotation, status.heat, status.dark,
             status.batteryGuardReason != null, status.rotationMode, base.unfoldedRotation, status.unfolded,
             status.foregroundLabel.takeIf { status.ruleRotation },
-            // "Saw you at …": at most once a minute while you're being seen.
-            if (base.faceMode || rotationMode == RotationMode.FACE) lastFaceWall / 60_000 else null)
+            // "Saw you just now" while seen in the last minute (one redraw, not one a minute), then "Saw you at …":
+            // the widget only follows the status for a moment after each redraw, so the change must be in here.
+            if (base.faceMode || rotationMode == RotationMode.FACE)
+                (if (lastFaceAt > 0 && now - lastFaceAt < 60_000) -1L else lastFaceWall / 60_000) else null)
         if (screenOn && widgetKey != lastWidgetKey) {
             lastWidgetKey = widgetKey
             lifecycleScope.launch { AwakeWidget.refresh(this@AwakeService) }

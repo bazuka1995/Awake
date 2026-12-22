@@ -504,6 +504,8 @@ data class Status(
     /** Wobble above this counts as "in a hand". */
     val motionThreshold: Float = 0f,
     val faceSecondsAgo: Int? = null,
+    /** When the face was last seen, by the clock (for "Saw you at …"). */
+    val faceSeenAt: Long? = null,
     /** Eye presence: seconds the last sighting still keeps the screen on (null when it no longer does). */
     val faceHoldSec: Int? = null,
     val eyesOpen: Boolean? = null,

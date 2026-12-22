@@ -28,7 +28,10 @@ class TiltWatcher(context: Context) : SensorEventListener {
     }
 
     private val sm = context.getSystemService(SensorManager::class.java)
-    private val gravity = sm.getDefaultSensor(Sensor.TYPE_GRAVITY)
+    // Only a real gravity sensor: Android's software one (vendor "AOSP", on phones without one) runs the gyroscope at
+    // about 200 a second on the main processor even when motion isn't wanted. Without it, the smoothed accelerometer
+    // gives the angle instead.
+    private val gravity = sm.getDefaultSensor(Sensor.TYPE_GRAVITY)?.takeIf { it.vendor != "AOSP" }
     private val accel = sm.getDefaultSensor(Sensor.TYPE_ACCELEROMETER)
     private val gyro = sm.getDefaultSensor(Sensor.TYPE_GYROSCOPE)
     private val proximity = sm.getDefaultSensor(Sensor.TYPE_PROXIMITY)
