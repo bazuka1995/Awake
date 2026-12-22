@@ -516,18 +516,22 @@ fun RotateScreen(s: Settings, status: Status, perms: Perms) = Page("Rotate", sta
         "Android ignores apps' rotation requests on large screens, but still obeys the rotation lock, which Awake then sets for you.",
         visible = (s.rotation != RotationMode.SYSTEM || (s.unfoldedRotation ?: RotationMode.SYSTEM) != RotationMode.SYSTEM) &&
             !perms.writeSettings)
+    // Unless the status card above already says so (the running service notes it there).
     NoteCard("Rotation control needs \"Display over other apps\". Turn it on in the Settings tab.",
-        visible = !perms.overlay && s.rotation != RotationMode.SYSTEM)
+        visible = !perms.overlay && s.rotation != RotationMode.SYSTEM && status.note == null)
     SettingsGroup("Screen rotation", listOf {
         Column(Modifier.padding(16.dp)) {
             ChoiceGroup(
                 listOf(RotationMode.SYSTEM to "System", RotationMode.AUTO to "Auto", RotationMode.PORTRAIT to "Portrait", RotationMode.FACE to "Face"),
                 s.rotation,
                 { mode ->
-                    if (mode == RotationMode.FACE) perms.askCamera { SettingsStore.update { it.copy(rotation = mode) } }
-                    else SettingsStore.update { it.copy(rotation = mode) }
-                    if (mode != RotationMode.SYSTEM && !perms.overlay) perms.askOverlay()
-                    else if (mode != RotationMode.SYSTEM && !perms.writeSettings) perms.askWriteSettings()
+                    // One system screen at a time: Face asks for the camera first, the next permission after that.
+                    val then = {
+                        SettingsStore.update { it.copy(rotation = mode) }
+                        if (mode != RotationMode.SYSTEM && !perms.overlay) perms.askOverlay()
+                        else if (mode != RotationMode.SYSTEM && !perms.writeSettings) perms.askWriteSettings()
+                    }
+                    if (mode == RotationMode.FACE) perms.askCamera(then) else then()
                 },
             )
             Text(

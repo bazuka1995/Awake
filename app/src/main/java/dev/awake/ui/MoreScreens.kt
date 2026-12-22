@@ -196,9 +196,12 @@ fun UnfoldedGroup(s: Settings, status: Status, perms: Perms) = SettingsGroup("In
                     RotationMode.PORTRAIT to "Portrait", RotationMode.FACE to "Face"),
                 s.unfoldedRotation,
                 { mode ->
-                    if (mode == RotationMode.FACE) perms.askCamera { SettingsStore.update { it.copy(unfoldedRotation = mode) } }
-                    else SettingsStore.update { it.copy(unfoldedRotation = mode) }
-                    if (mode != null && mode != RotationMode.SYSTEM && !perms.writeSettings) perms.askWriteSettings()
+                    // One system screen at a time: Face asks for the camera first, Modify system settings after that.
+                    val then = {
+                        SettingsStore.update { it.copy(unfoldedRotation = mode) }
+                        if (mode != null && mode != RotationMode.SYSTEM && !perms.writeSettings) perms.askWriteSettings()
+                    }
+                    if (mode == RotationMode.FACE) perms.askCamera(then) else then()
                 },
             )
             Hint(

@@ -108,8 +108,9 @@ fun AppsScreen(s: Settings, status: Status, perms: Perms) = Page("Apps", status,
         if (rule.rotation == RotationMode.FACE && was?.rotation != RotationMode.FACE) perms.askCamera(then) else then()
     }
 
+    // Unless the status card above already says so (the running service notes it there while rules are live).
     NoteCard("App rules need \"Usage access\" to know which app is open. Tap Allow in the Settings tab.",
-        visible = !perms.usageAccess)
+        visible = !perms.usageAccess && status.note == null)
     SettingsGroup(null, listOf {
         SwitchRow("App rules", "While one of these apps is open, its rule wins. Leaving the app puts things back.",
             s.appRulesOn, { v -> SettingsStore.update { it.copy(appRulesOn = v) } }, Icons.Rounded.Apps)
