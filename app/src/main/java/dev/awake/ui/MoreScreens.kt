@@ -41,6 +41,7 @@ import dev.awake.TiltWatcher
 import dev.awake.Trigger
 import dev.awake.TriggerKind
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.launch
 import java.text.DateFormat
 import java.util.Calendar
 import java.util.Date
@@ -618,19 +619,100 @@ fun BackupGroup() {
     val s by SettingsStore.flow.collectAsState()
     var last by remember { mutableStateOf(dev.awake.CloudBackup.lastBackup(context)) }
     LifecycleStartEffect(Unit) { last = dev.awake.CloudBackup.lastBackup(context); onStopOrDispose { } }
-    SettingsGroup("Backup", listOf(
+    val scope = rememberCoroutineScope()
+    var driveLast by remember { mutableStateOf(dev.awake.DriveBackup.lastBackup(context)) }
+    var driveError by remember { mutableStateOf(dev.awake.DriveBackup.lastError(context)) }
+    var busy by remember { mutableStateOf<String?>(null) }
+    fun refreshDrive() { driveLast = dev.awake.DriveBackup.lastBackup(context); driveError = dev.awake.DriveBackup.lastError(context) }
+    LifecycleStartEffect(Unit) { refreshDrive(); onStopOrDispose { } }
+    val activity = context as android.app.Activity
+    val signIn = rememberLauncherForActivityResult(ActivityResultContracts.StartIntentSenderForResult()) { r ->
+        scope.launch {
+            busy = "Signing in…"
+            runCatching { dev.awake.DriveBackup.finishSignIn(activity, r.data) }
+                .onFailure { toast(if (r.resultCode == android.app.Activity.RESULT_CANCELED) "Sign-in cancelled" else "Couldn't sign in: ${it.message}") }
+            busy = null; refreshDrive()
+        }
+    }
+    val fmt = DateFormat.getDateTimeInstance(DateFormat.MEDIUM, DateFormat.SHORT)
+    SettingsGroup("Google Drive", if (s.driveAccount.isEmpty()) listOf {
+        ActionRow("Sign in with Google", busy ?: "Back up your settings to your Google Drive automatically (in a hidden folder only Awake can see)",
+            Icons.Rounded.AccountCircle) {
+            if (busy != null) return@ActionRow
+            scope.launch {
+                busy = "Signing in…"
+                runCatching { dev.awake.DriveBackup.beginSignIn(activity) }
+                    .onSuccess { pi -> pi?.let { signIn.launch(androidx.activity.result.IntentSenderRequest.Builder(it.intentSender).build()) } }
+                    .onFailure { toast("Couldn't sign in: ${it.message}") }
+                busy = null; refreshDrive()
+            }
+        }
+    } else listOf(
         {
-            SwitchRow("Back up to your Google account",
-                if (!s.cloudBackup) "Off: Awake's settings aren't sent to Google"
-                else "Android saves your settings about once a day (idle, charging, on Wi-Fi) and brings them back when you " +
-                    "reinstall or set up a new phone. " +
-                    if (last > 0) "Last backup: " + DateFormat.getDateTimeInstance(DateFormat.MEDIUM, DateFormat.SHORT).format(Date(last))
-                    else "No backup yet since this install.",
-                s.cloudBackup, { v -> SettingsStore.update { it.copy(cloudBackup = v) } }, Icons.Rounded.CloudUpload)
+            ActionRow(s.driveAccount,
+                busy ?: (driveError?.let { "Last backup failed: $it" }
+                    ?: if (driveLast > 0) "Last backup: ${fmt.format(Date(driveLast))}" else "No backup yet"),
+                Icons.Rounded.AccountCircle) {}
         },
         {
-            ActionRow("Google account and backup", "Turn on Google backup and choose the account, in Android's settings",
-                Icons.Rounded.AccountCircle) { dev.awake.CloudBackup.openSystemSettings(context) }
+            Column(Modifier.padding(16.dp)) {
+                Text("Back up", style = MaterialTheme.typography.titleMedium)
+                Spacer(Modifier.height(8.dp))
+                ChoiceGroup(dev.awake.DriveFrequency.entries.map { it to it.label }, s.driveFrequency, { v ->
+                    SettingsStore.update { it.copy(driveFrequency = v) }
+                    dev.awake.DriveBackup.schedule(context)
+                })
+                Text(when (s.driveFrequency) {
+                        dev.awake.DriveFrequency.ON_CHANGE -> "A couple of minutes after you change a setting."
+                        dev.awake.DriveFrequency.DAILY -> "Once a day, when you're online."
+                        dev.awake.DriveFrequency.WEEKLY -> "Once a week, when you're online."
+                    }, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    modifier = Modifier.padding(top = 10.dp, start = 4.dp))
+            }
+        },
+        {
+            ActionRow("Back up now", null, Icons.Rounded.CloudUpload) {
+                if (busy != null) return@ActionRow
+                scope.launch {
+                    busy = "Backing up…"
+                    dev.awake.DriveBackup.backupNow(context)
+                        .onSuccess { toast("Backed up to Google Drive") }.onFailure { toast("Backup failed: ${it.message}") }
+                    busy = null; refreshDrive()
+                }
+            }
+        },
+        {
+            ActionRow("Restore from Google Drive", "Replaces all your settings with the backup in Drive", Icons.Rounded.CloudDownload) {
+                if (busy != null) return@ActionRow
+                scope.launch {
+                    busy = "Restoring…"
+                    dev.awake.DriveBackup.restore(context)
+                        .onSuccess { found ->
+                            if (found) { dev.awake.AwakeService.sync(context); toast("Settings restored from Google Drive") }
+                            else toast("There's no backup in Google Drive yet")
+                        }.onFailure { toast("Couldn't restore: ${it.message}") }
+                    busy = null; refreshDrive()
+                }
+            }
+        },
+        {
+            ActionRow("Sign out", "Stops backing up. The backup stays in your Drive", Icons.Rounded.Logout) {
+                scope.launch { dev.awake.DriveBackup.signOut(context); refreshDrive() }
+            }
+        },
+    ))
+    SettingsGroup("Backup", listOf(
+        {
+            SwitchRow("Include in your phone's Google backup",
+                if (!s.cloudBackup) "Off: left out of Android's own backup"
+                else "Android's phone-wide backup (if it's on) saves Awake's settings about once a day and restores them " +
+                    "on reinstall or a new phone. " +
+                    if (last > 0) "Last: " + fmt.format(Date(last)) else "Not backed up since this install.",
+                s.cloudBackup, { v -> SettingsStore.update { it.copy(cloudBackup = v) } }, Icons.Rounded.Backup)
+        },
+        {
+            ActionRow("Phone backup settings", "Android's own backup switch and account, for the whole phone",
+                Icons.Rounded.OpenInNew) { dev.awake.CloudBackup.openSystemSettings(context) }
         },
         {
             ActionRow("Back up settings", "Everything, including app rules, schedules and your tokens, to a file you choose",

@@ -20,6 +20,7 @@ enum class RotationMode(val label: String) {
 
 /** What Awake does while one app is in front. [rotation] null = use the default from the Rotate tab. */
 /** When the status notification shows its icon in the status bar. */
+enum class DriveFrequency(val label: String) { ON_CHANGE("On change"), DAILY("Daily"), WEEKLY("Weekly") }
 enum class NotifIcon(val label: String) { ALWAYS("Always"), WHILE_AWAKE("While on"), NEVER("Never") }
 
 data class AppRule(val rotation: RotationMode? = null, val keepOn: Boolean = false)
@@ -97,6 +98,9 @@ data class Settings(
     val islandEnabled: Boolean = false,
     /** Let Android back the settings up to your Google account (see [CloudBackupAgent]). */
     val cloudBackup: Boolean = true,
+    /** Google Drive backup: the signed-in account's email ("" = not signed in), and how often to back up. */
+    val driveAccount: String = "",
+    val driveFrequency: DriveFrequency = DriveFrequency.ON_CHANGE,
     /** The token Tasker Island Integration shows in its settings (its commands are ignored without it). */
     val islandToken: String = "",
     /** Sent with the Island's buttons and checked when a tap comes back, so other apps can't fake taps. */
@@ -223,6 +227,8 @@ object SettingsStore {
             notifLiveUpdate = sp.getBoolean("notifLiveUpdate", d.notifLiveUpdate),
             islandEnabled = sp.getBoolean("islandEnabled", d.islandEnabled),
             cloudBackup = sp.getBoolean("cloudBackup", d.cloudBackup),
+            driveAccount = sp.getString("driveAccount", null) ?: d.driveAccount,
+            driveFrequency = DriveFrequency.entries.firstOrNull { it.name == sp.getString("driveFrequency", null) } ?: d.driveFrequency,
             islandToken = sp.getString("islandToken", null) ?: d.islandToken,
             islandSecret = sp.getString("islandSecret", null) ?: newToken().also { sp.edit().putString("islandSecret", it).apply() },
             caffeinateOffWithScreen = sp.getBoolean("caffeinateOffWithScreen", d.caffeinateOffWithScreen),
@@ -286,6 +292,8 @@ object SettingsStore {
             .putBoolean("notifLiveUpdate", s.notifLiveUpdate)
             .putBoolean("islandEnabled", s.islandEnabled)
             .putBoolean("cloudBackup", s.cloudBackup)
+            .putString("driveAccount", s.driveAccount)
+            .putString("driveFrequency", s.driveFrequency.name)
             .putString("islandToken", s.islandToken)
             .putString("islandSecret", s.islandSecret)
             .putBoolean("caffeinateOffWithScreen", s.caffeinateOffWithScreen)
@@ -309,7 +317,7 @@ object SettingsStore {
     }
 
     /** Not backed up: whether Caffeinate is on right now and its timer belong to this moment, not to your setup. */
-    private val NOT_BACKED_UP = setOf("keepOn", "timerEndsAt")
+    private val NOT_BACKED_UP = setOf("keepOn", "timerEndsAt", "driveAccount")
 
     /** Every setting (app rules, schedules and presets included) as JSON, to save to a file. */
     @Synchronized
@@ -329,7 +337,9 @@ object SettingsStore {
         val root = runCatching { JSONObject(json) }.getOrNull() ?: return false
         if (root.optString("app") != "dev.awake") return false
         val settings = root.optJSONObject("settings") ?: return false
+        val account = sp.getString("driveAccount", null) // stays signed in to Drive on this phone
         val e = sp.edit().clear()
+        if (account != null) e.putString("driveAccount", account)
         settings.keys().forEach { k ->
             if (k in NOT_BACKED_UP) return@forEach
             val o = settings.optJSONObject(k) ?: return@forEach
@@ -496,6 +506,7 @@ class AwakeApp : android.app.Application() {
         super.onCreate()
         SettingsStore.init(this)
         EventLog.init(this)
+        DriveBackup.start(this)
     }
 }
 
