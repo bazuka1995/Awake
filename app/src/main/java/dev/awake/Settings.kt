@@ -21,6 +21,7 @@ enum class RotationMode(val label: String) {
 /** What Awake does while one app is in front. [rotation] null = use the default from the Rotate tab. */
 /** When the status notification shows its icon in the status bar. */
 enum class DriveFrequency(val label: String) { ON_CHANGE("On change"), DAILY("Daily"), WEEKLY("Weekly") }
+enum class IslandCaffeinate(val label: String) { OFF("Off"), WHILE_ON("While on"), ALWAYS("Always") }
 enum class NotifIcon(val label: String) { ALWAYS("Always"), WHILE_AWAKE("While on"), NEVER("Never") }
 
 data class AppRule(val rotation: RotationMode? = null, val keepOn: Boolean = false)
@@ -105,6 +106,8 @@ data class Settings(
     val islandToken: String = "",
     /** Sent with the Island's buttons and checked when a tap comes back, so other apps can't fake taps. */
     val islandSecret: String = "",
+    /** Caffeinate as a pill of its own in the Island. */
+    val islandCaffeinate: IslandCaffeinate = IslandCaffeinate.WHILE_ON,
     /** Caffeinate ends (with its timer) when the screen is turned off. */
     val caffeinateOffWithScreen: Boolean = true,
     /** Falling asleep also ends Caffeinate; otherwise it only pauses playback and the screen stays on. */
@@ -226,6 +229,7 @@ object SettingsStore {
             notifOnLockScreen = sp.getBoolean("notifOnLockScreen", d.notifOnLockScreen),
             notifLiveUpdate = sp.getBoolean("notifLiveUpdate", d.notifLiveUpdate),
             islandEnabled = sp.getBoolean("islandEnabled", d.islandEnabled),
+            islandCaffeinate = IslandCaffeinate.entries.firstOrNull { it.name == sp.getString("islandCaffeinate", null) } ?: d.islandCaffeinate,
             cloudBackup = sp.getBoolean("cloudBackup", d.cloudBackup),
             driveAccount = sp.getString("driveAccount", null) ?: d.driveAccount,
             driveFrequency = DriveFrequency.entries.firstOrNull { it.name == sp.getString("driveFrequency", null) } ?: d.driveFrequency,
@@ -291,6 +295,7 @@ object SettingsStore {
             .putBoolean("notifOnLockScreen", s.notifOnLockScreen)
             .putBoolean("notifLiveUpdate", s.notifLiveUpdate)
             .putBoolean("islandEnabled", s.islandEnabled)
+            .putString("islandCaffeinate", s.islandCaffeinate.name)
             .putBoolean("cloudBackup", s.cloudBackup)
             .putString("driveAccount", s.driveAccount)
             .putString("driveFrequency", s.driveFrequency.name)

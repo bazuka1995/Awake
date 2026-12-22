@@ -1300,7 +1300,13 @@ class AwakeService : LifecycleService() {
         }
         val icon = stateIcon(st, caffeinated, overarching)
         val n = NotifContent(title, short, lines.joinToString("\n"), st.awake, icon)
-        if (s.islandEnabled) Island.show(this, Island.Content(
+        // Caffeinate in a pill of its own: then the main pill doesn't repeat it (the other checks rest meanwhile).
+        val cafPill = s.islandCaffeinate == IslandCaffeinate.ALWAYS || (s.islandCaffeinate == IslandCaffeinate.WHILE_ON && caffeinated)
+        if (s.islandEnabled) Island.showCaffeinate(this, if (!cafPill) null else Island.Caffeinate(caffeinated,
+            base.timerEndsAt.takeIf { caffeinated && it > 0 }?.let { clock(it) }, if (base.timerEndsAt > 0) base.timerMinutes else 0))
+        // Caffeinate overrides everything else, so its pill replaces the main one while it's on.
+        if (s.islandEnabled && cafPill && caffeinated) Island.hideMain(this)
+        else if (s.islandEnabled) Island.show(this, Island.Content(
             icon = icon,
             text = when {
                 caffeinated && base.timerEndsAt > 0 -> "Until ${clock(base.timerEndsAt)}"

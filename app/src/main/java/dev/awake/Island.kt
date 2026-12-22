@@ -27,7 +27,9 @@ object Island {
     const val TAP = "dev.awake.ISLAND_TAP"
     private const val KEY = "awake"
 
+    private const val KEY_CAF = "caffeinate"
     @Volatile private var lastSent: Any? = null
+    @Volatile private var lastCaf: Any? = null
     private val iconCache = HashMap<Int, String>()
 
     fun bridgeInstalled(context: Context) = runCatching {
@@ -36,6 +38,34 @@ object Island {
 
     /** What the Island shows. Equal content isn't sent again. */
     data class Content(val icon: Int, val text: String, val title: String, val body: String, val keepOn: Boolean, val eyes: Boolean, val rotation: String)
+
+    /** Caffeinate's own pill: [until] is the timer's end as a clock time, [minutes] the running timer (0 = no limit). */
+    data class Caffeinate(val on: Boolean, val until: String?, val minutes: Int)
+
+    /** Caffeinate's pill, or null to take it off. */
+    fun showCaffeinate(context: Context, c: Caffeinate?) {
+        val s = SettingsStore.value
+        if (!s.islandEnabled) return
+        val key = c?.let { listOf(it, s.islandToken, s.islandSecret) }
+        if (key == lastCaf) return
+        lastCaf = key
+        if (c == null) { send(context, JSONObject().put("action", "remove").put("kind", "item").put("key", KEY_CAF)); return }
+        fun timer(m: Int, label: String) = button(if (c.on && c.minutes == m) "$label ✓" else label, "timer_$m", s.islandSecret)
+        val buttons = JSONArray().put(timer(0, "No limit")).put(timer(30, "30 min")).put(timer(60, "1 hour"))
+        if (c.on) buttons.put(button("Turn off", "caf_off", s.islandSecret))
+        send(context, JSONObject()
+            .put("kind", "item")
+            .put("key", KEY_CAF)
+            .put("icon_b64", icon(context, R.drawable.ic_coffee))
+            .put("text", if (!c.on) "Off" else c.until?.let { "Until $it" } ?: "On")
+            .put("tone", if (c.on) "accent" else "none")
+            .put("data", s.islandSecret)
+            .put("exp_title", "Caffeinate")
+            .put("exp_body", if (!c.on) "Keep the screen on: pick how long" else c.until?.let { "Screen stays on until $it" } ?: "Screen stays on until you turn it off")
+            .put("exp_icon_b64", icon(context, R.drawable.ic_coffee))
+            .put("exp_buttons", buttons)
+            .put("exp_button_columns", 2))
+    }
 
     fun show(context: Context, c: Content) {
         val s = SettingsStore.value
@@ -62,11 +92,19 @@ object Island {
             .put("exp_button_columns", 2))
     }
 
+    /** Hides the main pill (Caffeinate's own pill stands in for it); [show] brings it back. */
+    fun hideMain(context: Context) {
+        if (lastSent == "hidden") return
+        lastSent = "hidden"
+        send(context, JSONObject().put("action", "remove").put("kind", "item").put("key", KEY))
+    }
+
     /** Takes Awake's pill off the Island (service stopped, or the setting turned off). */
     fun remove(context: Context) {
-        if (lastSent == null && !SettingsStore.value.islandEnabled) return
-        lastSent = null
+        if (lastSent == null && lastCaf == null && !SettingsStore.value.islandEnabled) return
+        lastSent = null; lastCaf = null
         send(context, JSONObject().put("action", "remove").put("kind", "item").put("key", KEY))
+        send(context, JSONObject().put("action", "remove").put("kind", "item").put("key", KEY_CAF))
     }
 
     private fun button(label: String, id: String, secret: String) =
@@ -124,6 +162,8 @@ class IslandTapReceiver : BroadcastReceiver() {
                 SettingsStore.update { it.copy(faceMode = !it.faceMode) }
             }
             "rotate" -> AwakeService.cycleDefaultRotation(context)
+            "caf_off" -> SettingsStore.setKeepOn(false)
+            "timer_0", "timer_30", "timer_60" -> SettingsStore.setTimer(intent.getStringExtra("id")!!.removePrefix("timer_").toInt())
             "all_off" -> SettingsStore.update { it.allOff() }
             else -> return
         }

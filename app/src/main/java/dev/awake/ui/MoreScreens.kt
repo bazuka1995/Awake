@@ -574,6 +574,20 @@ fun IslandGroup(s: Settings) {
                 Icons.Rounded.Lightbulb, enabled = installed || s.islandEnabled)
         },
         {
+            Column(Modifier.padding(16.dp)) {
+                Text("Caffeinate pill", style = MaterialTheme.typography.titleMedium)
+                Spacer(Modifier.height(8.dp))
+                ChoiceGroup(dev.awake.IslandCaffeinate.entries.map { it to it.label }, s.islandCaffeinate,
+                    { v -> SettingsStore.update { it.copy(islandCaffeinate = v) } })
+                Text(when (s.islandCaffeinate) {
+                        dev.awake.IslandCaffeinate.OFF -> "Caffeinate shows in the main pill."
+                        dev.awake.IslandCaffeinate.WHILE_ON -> "While Caffeinate is on, a coffee cup pill replaces the main one, showing when it ends, with timer buttons."
+                        dev.awake.IslandCaffeinate.ALWAYS -> "Always there: expand it to start Caffeinate for 30 min, 1 hour or with no limit. While it is on, it replaces the main pill."
+                    }, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    modifier = Modifier.padding(top = 10.dp, start = 4.dp))
+            }
+        },
+        {
             ActionRow("How to set it up", "Install, approve in Essentials, token, and making the buttons work",
                 Icons.Rounded.Help, { Icon(if (open) Icons.Rounded.ExpandLess else Icons.Rounded.ExpandMore, null) }) { open = !open }
         },
