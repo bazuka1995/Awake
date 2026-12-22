@@ -237,7 +237,7 @@ private suspend fun afterChange(context: Context) {
 class ToggleKeepOn : ActionCallback {
     override suspend fun onAction(context: Context, glanceId: GlanceId, parameters: ActionParameters) {
         SettingsStore.init(context)
-        SettingsStore.setKeepOn(!SettingsStore.value.keepOn)
+        SettingsStore.toggleKeepOn()
         afterChange(context)
     }
 }

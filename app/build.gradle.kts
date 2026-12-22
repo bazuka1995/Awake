@@ -8,6 +8,10 @@ fun git(vararg args: String): String? = runCatching {
 // Versions come from git: the code is the number of commits (so every update installs over the last), and the name is
 // the latest release tag (vMAJOR.MINOR) plus the commits since it, e.g. v0.2 + 3 commits = 0.2.3. Tag v0.3 to start 0.3.0.
 val lastTag = git("describe", "--tags", "--abbrev=0", "--match", "v[0-9]*")
+// Without the whole history (no git, or a shallow clone such as CI's default) the numbers come out too low, and the
+// build won't install over the copy on the phone: say so.
+if (git("rev-parse", "--is-shallow-repository") != "false")
+    logger.warn("Awake: no full git history here, so the version code and name are placeholders. Use a full clone.")
 val appVersionCode = git("rev-list", "--count", "HEAD")?.toIntOrNull() ?: 1
 val appVersionName = if (lastTag == null) "0.1.$appVersionCode"
     else lastTag.removePrefix("v") + "." + (git("rev-list", "--count", "$lastTag..HEAD") ?: "0")

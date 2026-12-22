@@ -151,7 +151,9 @@ data class Settings(
     private val anyRules get() = appRules.isNotEmpty() || presets.any { it.apps.isNotEmpty() }
     val needsService get() = keepOn || whileCharging || tiltMode || heldMode || faceMode || asleepMode ||
         rotation != RotationMode.SYSTEM || (appRulesOn && anyRules) || statusNotification ||
-        unfoldedKeepOn || unfoldedRotation != null || (schedulesOn && schedules.any { it.enabled })
+        unfoldedKeepOn || unfoldedRotation != null || (schedulesOn && schedules.any { it.enabled }) ||
+        // The Island's "Always" Caffeinate pill is there to start Caffeinate, so it stays while nothing else is on.
+        (islandEnabled && islandCaffeinate == IslandCaffeinate.ALWAYS)
     val needsCamera get() = faceMode || asleepMode || rotation == RotationMode.FACE || unfoldedRotation == RotationMode.FACE ||
         (appRulesOn && (appRules.values + presets.map { it.rule }).any { it.rotation == RotationMode.FACE }) ||
         (schedulesOn && schedules.any { it.enabled && it.changes.usesCamera })
@@ -196,67 +198,75 @@ object SettingsStore {
 
     private fun load(context: Context) {
         val d = Settings()
+        // Typed reads that fall back to the default when a value has another type (an old or hand-edited backup):
+        // SharedPreferences' own getters would throw, and every start of the app with them.
+        val all = sp.all
+        fun b(k: String, def: Boolean) = all[k] as? Boolean ?: def
+        fun i(k: String, def: Int) = all[k] as? Int ?: def
+        fun l(k: String, def: Long) = all[k] as? Long ?: def
+        fun f(k: String, def: Float) = all[k] as? Float ?: def
+        fun str(k: String) = all[k] as? String
         state.value = Settings(
-            keepOn = sp.getBoolean("keepOn", d.keepOn),
-            timerMinutes = sp.getInt("timerMinutes", d.timerMinutes),
-            timerEndsAt = sp.getLong("timerEndsAt", d.timerEndsAt),
-            whileCharging = sp.getBoolean("whileCharging", d.whileCharging),
-            tiltMode = sp.getBoolean("tiltMode", d.tiltMode),
-            tiltMin = sp.getInt("tiltMin", d.tiltMin),
-            tiltMax = sp.getInt("tiltMax", d.tiltMax),
-            ignoreResting = sp.getBoolean("ignoreResting", d.ignoreResting),
-            restSec = sp.getInt("restSec", d.restSec),
-            heldMode = sp.getBoolean("heldMode", d.heldMode),
-            motionSensitivity = sp.getInt("motionSensitivity", d.motionSensitivity),
-            faceMode = sp.getBoolean("faceMode", d.faceMode),
-            requireEyesOpen = sp.getBoolean("requireEyesOpen", d.requireEyesOpen),
-            faceIntervalSec = sp.getInt("faceIntervalSec", d.faceIntervalSec).let { v -> Settings.FACE_INTERVALS.minBy { kotlin.math.abs(it - v) } },
-            faceGraceSec = sp.getInt("faceGraceSec", d.faceGraceSec),
-            darkFallback = sp.getBoolean("darkFallback", d.darkFallback),
-            rotation = rotationOf(sp.getString("rotation", null)) ?: d.rotation,
-            swapSides = sp.getBoolean("swapSides", d.swapSides),
-            rotationPauseMin = sp.getInt("rotationPauseMin", d.rotationPauseMin),
-            rotationConfirmLooks = sp.getInt("rotationConfirmLooks", d.rotationConfirmLooks),
-            faceBeatsGravity = sp.getBoolean("faceBeatsGravity", d.faceBeatsGravity),
-            pocketDetection = sp.getBoolean("pocketDetection", d.pocketDetection),
-            automationToken = sp.getString("automationToken", null) ?: newToken().also { sp.edit { putString("automationToken", it) } },
-            stateBroadcast = sp.getBoolean("stateBroadcast", d.stateBroadcast),
-            diagnostics = sp.getBoolean("diagnostics", d.diagnostics),
-            appRules = decodeRules(sp.getString("appRules", null)),
-            presets = decodePresets(sp.getString("presets", null)),
-            appRulesOn = sp.getBoolean("appRulesOn", d.appRulesOn),
-            statusNotification = sp.getBoolean("statusNotification", d.statusNotification),
-            notifIcon = NotifIcon.entries.firstOrNull { it.name == sp.getString("notifIcon", null) } ?: d.notifIcon,
-            notifHighPriority = sp.getBoolean("notifHighPriority", d.notifHighPriority),
-            notifStateIcon = sp.getBoolean("notifStateIcon", d.notifStateIcon),
-            notifDetails = sp.getBoolean("notifDetails", d.notifDetails),
-            notifButtons = sp.getBoolean("notifButtons", d.notifButtons),
-            notifOnLockScreen = sp.getBoolean("notifOnLockScreen", d.notifOnLockScreen),
-            notifLiveUpdate = sp.getBoolean("notifLiveUpdate", d.notifLiveUpdate),
-            islandEnabled = sp.getBoolean("islandEnabled", d.islandEnabled),
-            islandChip = sp.getBoolean("islandChip", d.islandChip),
-            islandIconOnly = sp.getBoolean("islandIconOnly", d.islandIconOnly),
-            islandCaffeinate = IslandCaffeinate.entries.firstOrNull { it.name == sp.getString("islandCaffeinate", null) } ?: d.islandCaffeinate,
-            cloudBackup = sp.getBoolean("cloudBackup", d.cloudBackup),
-            driveAccount = sp.getString("driveAccount", null) ?: d.driveAccount,
-            driveFrequency = DriveFrequency.entries.firstOrNull { it.name == sp.getString("driveFrequency", null) } ?: d.driveFrequency,
-            islandToken = sp.getString("islandToken", null) ?: d.islandToken,
-            islandSecret = sp.getString("islandSecret", null) ?: newToken().also { sp.edit { putString("islandSecret", it) } },
-            caffeinateOffWithScreen = sp.getBoolean("caffeinateOffWithScreen", d.caffeinateOffWithScreen),
-            asleepEndsCaffeinate = sp.getBoolean("asleepEndsCaffeinate", d.asleepEndsCaffeinate),
-            warnBeforeSleep = sp.getBoolean("warnBeforeSleep", d.warnBeforeSleep),
-            warnSec = sp.getInt("warnSec", d.warnSec),
-            customMotionThreshold = sp.getFloat("customMotionThreshold", d.customMotionThreshold),
-            asleepMode = sp.getBoolean("asleepMode", d.asleepMode),
-            asleepSec = sp.getInt("asleepSec", d.asleepSec),
-            unfoldedRotation = rotationOf(sp.getString("unfoldedRotation", null)),
-            unfoldedKeepOn = sp.getBoolean("unfoldedKeepOn", d.unfoldedKeepOn),
-            batteryGuard = sp.getBoolean("batteryGuard", d.batteryGuard),
-            minBattery = sp.getInt("minBattery", d.minBattery),
-            schedules = ScheduleJson.decode(sp.getString("schedules", null)),
-            schedulesOn = sp.getBoolean("schedulesOn", d.schedulesOn),
-            lat = sp.getString("lat", null)?.toDoubleOrNull(),
-            lon = sp.getString("lon", null)?.toDoubleOrNull(),
+            keepOn = b("keepOn", d.keepOn),
+            timerMinutes = i("timerMinutes", d.timerMinutes),
+            timerEndsAt = l("timerEndsAt", d.timerEndsAt),
+            whileCharging = b("whileCharging", d.whileCharging),
+            tiltMode = b("tiltMode", d.tiltMode),
+            tiltMin = i("tiltMin", d.tiltMin),
+            tiltMax = i("tiltMax", d.tiltMax),
+            ignoreResting = b("ignoreResting", d.ignoreResting),
+            restSec = i("restSec", d.restSec),
+            heldMode = b("heldMode", d.heldMode),
+            motionSensitivity = i("motionSensitivity", d.motionSensitivity),
+            faceMode = b("faceMode", d.faceMode),
+            requireEyesOpen = b("requireEyesOpen", d.requireEyesOpen),
+            faceIntervalSec = i("faceIntervalSec", d.faceIntervalSec).let { v -> Settings.FACE_INTERVALS.minBy { kotlin.math.abs(it - v) } },
+            faceGraceSec = i("faceGraceSec", d.faceGraceSec),
+            darkFallback = b("darkFallback", d.darkFallback),
+            rotation = rotationOf(str("rotation")) ?: d.rotation,
+            swapSides = b("swapSides", d.swapSides),
+            rotationPauseMin = i("rotationPauseMin", d.rotationPauseMin),
+            rotationConfirmLooks = i("rotationConfirmLooks", d.rotationConfirmLooks),
+            faceBeatsGravity = b("faceBeatsGravity", d.faceBeatsGravity),
+            pocketDetection = b("pocketDetection", d.pocketDetection),
+            automationToken = str("automationToken")?.ifEmpty { null } ?: newToken().also { sp.edit { putString("automationToken", it) } },
+            stateBroadcast = b("stateBroadcast", d.stateBroadcast),
+            diagnostics = b("diagnostics", d.diagnostics),
+            appRules = decodeRules(str("appRules")),
+            presets = decodePresets(str("presets")),
+            appRulesOn = b("appRulesOn", d.appRulesOn),
+            statusNotification = b("statusNotification", d.statusNotification),
+            notifIcon = NotifIcon.entries.firstOrNull { it.name == str("notifIcon") } ?: d.notifIcon,
+            notifHighPriority = b("notifHighPriority", d.notifHighPriority),
+            notifStateIcon = b("notifStateIcon", d.notifStateIcon),
+            notifDetails = b("notifDetails", d.notifDetails),
+            notifButtons = b("notifButtons", d.notifButtons),
+            notifOnLockScreen = b("notifOnLockScreen", d.notifOnLockScreen),
+            notifLiveUpdate = b("notifLiveUpdate", d.notifLiveUpdate),
+            islandEnabled = b("islandEnabled", d.islandEnabled),
+            islandChip = b("islandChip", d.islandChip),
+            islandIconOnly = b("islandIconOnly", d.islandIconOnly),
+            islandCaffeinate = IslandCaffeinate.entries.firstOrNull { it.name == str("islandCaffeinate") } ?: d.islandCaffeinate,
+            cloudBackup = b("cloudBackup", d.cloudBackup),
+            driveAccount = str("driveAccount") ?: d.driveAccount,
+            driveFrequency = DriveFrequency.entries.firstOrNull { it.name == str("driveFrequency") } ?: d.driveFrequency,
+            islandToken = str("islandToken") ?: d.islandToken,
+            islandSecret = str("islandSecret")?.ifEmpty { null } ?: newToken().also { sp.edit { putString("islandSecret", it) } },
+            caffeinateOffWithScreen = b("caffeinateOffWithScreen", d.caffeinateOffWithScreen),
+            asleepEndsCaffeinate = b("asleepEndsCaffeinate", d.asleepEndsCaffeinate),
+            warnBeforeSleep = b("warnBeforeSleep", d.warnBeforeSleep),
+            warnSec = i("warnSec", d.warnSec),
+            customMotionThreshold = f("customMotionThreshold", d.customMotionThreshold),
+            asleepMode = b("asleepMode", d.asleepMode),
+            asleepSec = i("asleepSec", d.asleepSec),
+            unfoldedRotation = rotationOf(str("unfoldedRotation")),
+            unfoldedKeepOn = b("unfoldedKeepOn", d.unfoldedKeepOn),
+            batteryGuard = b("batteryGuard", d.batteryGuard),
+            minBattery = i("minBattery", d.minBattery),
+            schedules = ScheduleJson.decode(str("schedules")),
+            schedulesOn = b("schedulesOn", d.schedulesOn),
+            lat = str("lat")?.toDoubleOrNull(),
+            lon = str("lon")?.toDoubleOrNull(),
         )
         Diag.init(context, state.value.diagnostics)
     }
@@ -330,8 +340,11 @@ object SettingsStore {
         if (s.diagnostics != Diag.on) Diag.setOn(s.diagnostics)
     }
 
-    /** Not backed up: whether Caffeinate is on right now and its timer belong to this moment, not to your setup. */
-    private val NOT_BACKED_UP = setOf("keepOn", "timerEndsAt", "driveAccount")
+    /**
+     * Not backed up: whether Caffeinate is on right now and its timer belong to this moment, not to your setup; the Drive
+     * account and the Island's secret belong to this install (the secret changes with every Island tap).
+     */
+    private val NOT_BACKED_UP = setOf("keepOn", "timerEndsAt", "driveAccount", "islandSecret")
 
     /** Every setting (app rules, schedules and presets included) as JSON, to save to a file. */
     @Synchronized
@@ -350,13 +363,18 @@ object SettingsStore {
     fun import(context: Context, json: String): Boolean {
         val root = runCatching { JSONObject(json) }.getOrNull() ?: return false
         if (root.optString("app") != "dev.awake") return false
-        val settings = root.optJSONObject("settings") ?: return false
-        val account = sp.getString("driveAccount", null) // stays signed in to Drive on this phone
+        val settings = root.optJSONObject("settings")?.takeIf { it.length() > 0 } ?: return false
+        // Kept from this phone: the Drive sign-in and the Island secret, and the automation token unless the backup
+        // has one (an empty one would let any app's commands through).
+        val now = state.value
+        val token = settings.optJSONObject("automationToken")?.optString("v").orEmpty().ifEmpty { now.automationToken }
         sp.edit {
             clear()
-            if (account != null) putString("driveAccount", account)
+            if (now.driveAccount.isNotEmpty()) putString("driveAccount", now.driveAccount)
+            putString("islandSecret", now.islandSecret)
+            putString("automationToken", token)
             settings.keys().forEach { k ->
-                if (k in NOT_BACKED_UP) return@forEach
+                if (k in NOT_BACKED_UP || k == "automationToken") return@forEach
                 val o = settings.optJSONObject(k) ?: return@forEach
                 when (o.optString("t")) {
                     "b" -> putBoolean(k, o.optBoolean("v"))
@@ -368,8 +386,15 @@ object SettingsStore {
             }
         }
         load(context)
-        if (state.value.diagnostics != Diag.on) Diag.setOn(state.value.diagnostics)
+        // Written back in this version's types: a value of the wrong type became its default when loading.
+        update { it }
         return true
+    }
+
+    /** Caffeinate on if it's off and off if it's on, decided inside the update (two quick toggles can't both turn it on). */
+    fun toggleKeepOn() = update {
+        val on = !it.keepOn
+        it.copy(keepOn = on, timerEndsAt = if (on && it.timerMinutes > 0) System.currentTimeMillis() + it.timerMinutes * 60_000L else 0)
     }
 
     /** Turns manual keep-on on or off, starting its timer if one is set. */

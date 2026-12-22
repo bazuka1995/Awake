@@ -105,8 +105,8 @@ class MainActivity : ComponentActivity() {
         var resumes by remember { mutableIntStateOf(0) }
         LifecycleResumeEffect(Unit) { resumes++; onPauseOrDispose { } }
 
-        // Start or stop the service as settings change.
-        LaunchedEffect(settings) { AwakeService.sync(this@MainActivity) }
+        // Start the service when something needs it (once running, it follows the settings itself and stops on its own).
+        LaunchedEffect(settings.needsService) { AwakeService.sync(this@MainActivity) }
 
         var afterCamera by remember { mutableStateOf<(() -> Unit)?>(null) }
         var cameraAskedAt by remember { mutableLongStateOf(0L) }
@@ -165,7 +165,9 @@ class MainActivity : ComponentActivity() {
             if (ask == ASK_EYES) {
                 ask = null
                 pager.scrollToPage(Tab.Eyes.ordinal)
-                perms.askCamera { SettingsStore.update { it.copy(faceMode = true) } }
+                // Only to ask for the camera (all Awake's own senders send it then): with the camera already allowed,
+                // another app opening Awake this way mustn't switch Eye presence on.
+                if (!has(Manifest.permission.CAMERA)) perms.askCamera { SettingsStore.update { it.copy(faceMode = true) } }
             }
         }
 

@@ -339,7 +339,7 @@ fun EyesScreen(s: Settings, status: Status, perms: Perms) = Page("Eye presence",
         MaterialTheme.motionScheme.defaultEffectsSpec(), label = "big")
     val fg = if (s.keepOn) colors.onPrimary else colors.onSurface
     Surface(
-        onClick = { SettingsStore.setKeepOn(!s.keepOn) },
+        onClick = { SettingsStore.toggleKeepOn() },
         color = bg, contentColor = fg,
         shape = RoundedCornerShape(if (s.keepOn) 48.dp else 32.dp),
         modifier = Modifier.padding(horizontal = 16.dp).padding(top = GroupGap).fillMaxWidth().height(180.dp),

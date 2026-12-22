@@ -561,7 +561,7 @@ Tasker Island Integration only tells Tasker about taps, so the buttons need one 
 • With Tasker: make a profile Event → Intent Received, action pl.nes0x.taskerislandintegration.TAPPED. Its task: Send Intent, action dev.awake.ISLAND_TAP, package dev.awake, target Broadcast Receiver, extras id:%id and data:%data.
 • Without Tasker: turn on "Allow commands without a token" in Tasker Island Integration. Taps then come straight to Awake, but any app can then send it content and read its taps.
 
-Taps without Awake's own secret are ignored, so other apps can't press Awake's buttons."""
+Every tap carries a secret that changes after each tap, so other apps can't press Awake's buttons, even in "Allow commands without a token" mode where they can see the taps."""
 
 @Composable
 fun IslandGroup(s: Settings) {
@@ -668,20 +668,29 @@ fun IslandGroup(s: Settings) {
 fun BackupGroup() {
     val context = LocalContext.current
     fun toast(t: String) = android.widget.Toast.makeText(context, t, android.widget.Toast.LENGTH_LONG).show()
+    val io = rememberCoroutineScope()
+    // The file may be in a cloud folder (Drive, OneDrive) that downloads or uploads it: off the main thread.
     val save = rememberLauncherForActivityResult(ActivityResultContracts.CreateDocument("application/json")) { uri ->
         uri ?: return@rememberLauncherForActivityResult
-        runCatching {
-            context.contentResolver.openOutputStream(uri, "wt")!!.use { it.write(SettingsStore.export().toByteArray()) }
-        }.onSuccess { toast("Settings saved") }.onFailure { toast("Couldn't save: ${it.message}") }
+        io.launch {
+            kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
+                runCatching { context.contentResolver.openOutputStream(uri, "wt")!!.use { it.write(SettingsStore.export().toByteArray()) } }
+            }.onSuccess { toast("Settings saved") }.onFailure { toast("Couldn't save: ${it.message}") }
+        }
     }
     val load = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
         uri ?: return@rememberLauncherForActivityResult
-        val text = runCatching { context.contentResolver.openInputStream(uri)!!.use { it.readBytes().decodeToString() } }.getOrNull()
-        if (text != null && SettingsStore.import(context, text)) {
-            EventLog.add(LogKind.INFO, "Settings restored from a backup")
-            dev.awake.AwakeService.sync(context)
-            toast("Settings restored. Permissions aren't part of a backup: allow them again above if asked.")
-        } else toast("That file isn't an Awake settings backup")
+        io.launch {
+            val ok = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
+                runCatching { context.contentResolver.openInputStream(uri)!!.use { it.readBytes().decodeToString() } }
+                    .getOrNull()?.let { SettingsStore.import(context, it) } == true
+            }
+            if (ok) {
+                EventLog.add(LogKind.INFO, "Settings restored from a backup")
+                dev.awake.AwakeService.sync(context)
+                toast("Settings restored. Permissions aren't part of a backup: allow them again above if asked.")
+            } else toast("That file isn't an Awake settings backup")
+        }
     }
     val s by SettingsStore.flow.collectAsState()
     var last by remember { mutableLongStateOf(dev.awake.CloudBackup.lastBackup(context)) }
@@ -701,33 +710,34 @@ fun BackupGroup() {
             busy = null; refreshDrive()
         }
     }
-    val fmt = DateFormat.getDateTimeInstance(DateFormat.MEDIUM, DateFormat.SHORT)
+    val fmt = remember { DateFormat.getDateTimeInstance(DateFormat.MEDIUM, DateFormat.SHORT) }
+    fun startSignIn() {
+        if (busy != null) return
+        scope.launch {
+            busy = "Signing in…"
+            runCatching { dev.awake.DriveBackup.beginSignIn(activity) }
+                .onSuccess { pi -> pi?.let { signIn.launch(androidx.activity.result.IntentSenderRequest.Builder(it.intentSender).build()) } }
+                .onFailure { toast("Couldn't sign in: ${it.message}") }
+            busy = null; refreshDrive()
+        }
+    }
     SettingsGroup("Google Drive", if (s.driveAccount.isEmpty()) listOf {
         ActionRow("Sign in with Google", busy ?: "Back up your settings to your Google Drive automatically (in a hidden folder only Awake can see)",
-            Icons.Rounded.AccountCircle) {
-            if (busy != null) return@ActionRow
-            scope.launch {
-                busy = "Signing in…"
-                runCatching { dev.awake.DriveBackup.beginSignIn(activity) }
-                    .onSuccess { pi -> pi?.let { signIn.launch(androidx.activity.result.IntentSenderRequest.Builder(it.intentSender).build()) } }
-                    .onFailure { toast("Couldn't sign in: ${it.message}") }
-                busy = null; refreshDrive()
-            }
-        }
+            Icons.Rounded.AccountCircle) { startSignIn() }
     } else listOf(
         {
+            // Tapping it signs in again: the way back after Google asks you to (the last backup says so).
             ActionRow(s.driveAccount,
-                busy ?: (driveError?.let { "Last backup failed: $it" }
+                busy ?: (driveError?.let { "Last backup failed: $it. Tap to sign in again" }
                     ?: if (driveLast > 0) "Last backup: ${fmt.format(Date(driveLast))}" else "No backup yet"),
-                Icons.Rounded.AccountCircle) {}
+                Icons.Rounded.AccountCircle) { startSignIn() }
         },
         {
             Column(Modifier.padding(16.dp)) {
                 Text("Back up", style = MaterialTheme.typography.titleMedium)
                 Spacer(Modifier.height(8.dp))
                 ChoiceGroup(dev.awake.DriveFrequency.entries.map { it to it.label }, s.driveFrequency, { v ->
-                    SettingsStore.update { it.copy(driveFrequency = v) }
-                    dev.awake.DriveBackup.schedule(context)
+                    SettingsStore.update { it.copy(driveFrequency = v) } // (DriveBackup reschedules when this changes)
                 })
                 Text(when (s.driveFrequency) {
                         dev.awake.DriveFrequency.ON_CHANGE -> "A couple of minutes after you change a setting."

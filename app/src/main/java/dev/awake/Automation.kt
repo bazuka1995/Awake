@@ -44,7 +44,8 @@ class CommandReceiver : BroadcastReceiver() {
         EventLog.init(context)
         val x = intent.extras ?: return
         // Only your own macros know the token: anything else is ignored (and noted in the history).
-        if (x.getString("token") != SettingsStore.value.automationToken) {
+        val token = SettingsStore.value.automationToken
+        if (token.isEmpty() || x.getString("token") != token) {
             // Noted at most once a minute, so a flood of them can't push the real history out.
             val now = android.os.SystemClock.elapsedRealtime()
             if (lastIgnoredLogAt == 0L || now - lastIgnoredLogAt > 60_000) {

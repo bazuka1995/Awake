@@ -16,7 +16,9 @@ import android.os.ParcelFileDescriptor
  */
 class CloudBackupAgent : BackupAgent() {
     override fun onFullBackup(data: FullBackupDataOutput) {
-        if (!CloudBackup.enabled(this)) return // switched off: send nothing
+        // Switched off: nothing goes to the cloud. Moving to a new phone by cable or Wi-Fi still brings the settings.
+        val toNewPhone = android.os.Build.VERSION.SDK_INT >= 28 && data.transportFlags and FLAG_DEVICE_TO_DEVICE_TRANSFER != 0
+        if (!CloudBackup.enabled(this) && !toNewPhone) return
         super.onFullBackup(data)
         getSharedPreferences("awake_state", MODE_PRIVATE).edit { putLong("lastCloudBackup", System.currentTimeMillis()) }
     }

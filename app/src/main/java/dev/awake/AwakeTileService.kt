@@ -39,7 +39,10 @@ abstract class FollowingTile : TileService() {
         val i = Intent(this, MainActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
         if (ask != null) i.putExtra(MainActivity.EXTRA_ASK, ask)
         if (android.os.Build.VERSION.SDK_INT >= 34) {
-            startActivityAndCollapse(PendingIntent.getActivity(this, 0, i, PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT))
+            // Its own request code and action: with the notification's (code 0, same activity) FLAG_UPDATE_CURRENT would
+            // write the "ask" extra into the notification's tap too.
+            i.action = "dev.awake.TILE_OPEN"
+            startActivityAndCollapse(PendingIntent.getActivity(this, 50, i, PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT))
         } else @Suppress("DEPRECATION") startActivityAndCollapse(i)
     }
 

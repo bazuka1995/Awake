@@ -33,6 +33,12 @@ object Island {
     @Volatile private var lastCaf: Any? = null
     private val iconCache = HashMap<Pair<Int, Boolean>, String>()
 
+    /**
+     * Sends the pills again on the next update, even unchanged: Essentials or the bridge may have restarted and lost
+     * them (an unchanging pill, like Caffeinate's, would otherwise never come back). Called when the screen turns on.
+     */
+    fun forget() { lastSent = null; lastCaf = null }
+
     fun bridgeInstalled(context: Context) = runCatching {
         context.packageManager.getPackageInfo(BRIDGE_PACKAGE, 0); true
     }.getOrDefault(false)
@@ -119,6 +125,8 @@ object Island {
         val token = SettingsStore.value.islandToken
         val i = Intent(SEND).setComponent(ComponentName(BRIDGE_PACKAGE, BRIDGE_RECEIVER))
             .putExtra("json", json.toString())
+            // Also when the bridge was force-stopped (or never opened since it was installed).
+            .addFlags(Intent.FLAG_INCLUDE_STOPPED_PACKAGES)
         if (token.isNotBlank()) i.putExtra("token", token)
         runCatching { context.sendBroadcast(i) }.onFailure { android.util.Log.w("Awake", "island send failed", it) }
     }
@@ -141,6 +149,8 @@ object Island {
     }
 }
 
+private val TAP_IDS = setOf("keep_on", "eyes", "rotate", "all_off", "caf_off", "timer_0", "timer_30", "timer_60")
+
 /** A button tapped in the Island: from the bridge directly (its open mode) or passed on by Tasker. */
 class IslandTapReceiver : BroadcastReceiver() {
     override fun onReceive(context: Context, intent: Intent) {
@@ -155,8 +165,14 @@ class IslandTapReceiver : BroadcastReceiver() {
         // Only Awake's own buttons carry the secret (as the item's data and each button's value).
         val secret = s.islandSecret
         if (secret.isEmpty() || (intent.getStringExtra("data") != secret && intent.getStringExtra("value") != secret)) return
-        when (intent.getStringExtra("id")) {
-            "keep_on" -> SettingsStore.setKeepOn(!s.keepOn)
+        val id = intent.getStringExtra("id")
+        if (id !in TAP_IDS) return
+        // A new secret after every tap: in the bridge's open mode any app can read a tap (and the secret in it), and
+        // with both a Tasker relay and open mode each tap arrives twice. Either way the secret now only works once.
+        // The pills are sent again with the new one at the next update.
+        SettingsStore.update { it.copy(islandSecret = newToken()) }
+        when (id) {
+            "keep_on" -> SettingsStore.toggleKeepOn()
             "eyes" -> {
                 // Eye presence needs the camera: without it, open Awake to ask (as the tile does).
                 if (!s.faceMode && ContextCompat.checkSelfPermission(context, android.Manifest.permission.CAMERA) !=
@@ -172,7 +188,7 @@ class IslandTapReceiver : BroadcastReceiver() {
             }
             "rotate" -> AwakeService.cycleDefaultRotation(context)
             "caf_off" -> SettingsStore.setKeepOn(false)
-            "timer_0", "timer_30", "timer_60" -> SettingsStore.setTimer(intent.getStringExtra("id")!!.removePrefix("timer_").toInt())
+            "timer_0", "timer_30", "timer_60" -> SettingsStore.setTimer(id.removePrefix("timer_").toInt())
             "all_off" -> SettingsStore.update { it.allOff() }
             else -> return
         }

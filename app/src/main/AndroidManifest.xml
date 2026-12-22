@@ -36,9 +36,13 @@
         <package android:name="pl.nes0x.taskerislandintergration" />
     </queries>
 
+    <!-- backupInForeground: Awake's service runs all day, and Android otherwise skips the phone's Google backup of an app
+         that's in the foreground. The backup stops Awake for a moment (idle and charging, usually overnight); its sticky
+         service is back about two seconds later. -->
     <application
         android:name=".AwakeApp"
         android:allowBackup="true"
+        android:backupInForeground="true"
         android:backupAgent=".CloudBackupAgent"
         android:fullBackupOnly="true"
         android:fullBackupContent="@xml/backup_rules"

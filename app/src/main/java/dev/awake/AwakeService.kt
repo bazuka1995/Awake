@@ -239,7 +239,10 @@ class AwakeService : LifecycleService() {
                 }
                 Intent.ACTION_SCREEN_ON, Intent.ACTION_USER_PRESENT -> {
                     keyguardLocked = getSystemService(android.app.KeyguardManager::class.java).isKeyguardLocked
-                    if (!screenOn) { EventLog.add(LogKind.INFO, "Screen turned on"); lastOffWhy = ""; missedLooks = 0 }
+                    if (!screenOn) {
+                        EventLog.add(LogKind.INFO, "Screen turned on"); lastOffWhy = ""; missedLooks = 0
+                        Island.forget() // the pills go again, in case the Island lost them meanwhile
+                    }
                     screenOn = true; lastLookAt = 0; lastTouchAt = SystemClock.elapsedRealtime()
                     // Back to a tick a second right away (the screen-off tick may be up to 15 s away).
                     handler.removeCallbacks(tick); handler.post(tick)
@@ -328,7 +331,7 @@ class AwakeService : LifecycleService() {
         super.onStartCommand(intent, flags, startId)
         when (intent?.action) {
             ACTION_OFF -> SettingsStore.update { it.allOff() }
-            ACTION_KEEP -> SettingsStore.setKeepOn(!SettingsStore.value.keepOn)
+            ACTION_KEEP -> SettingsStore.toggleKeepOn()
             ACTION_ROTATE -> cycleRotation()
             ACTION_CAFFEINATE_OFF -> if (SettingsStore.value.keepOn) SettingsStore.setKeepOn(false)
             else -> intent?.action?.takeIf { it.startsWith(ACTION_TIMER) }?.removePrefix(ACTION_TIMER)?.toIntOrNull()
@@ -567,15 +570,17 @@ class AwakeService : LifecycleService() {
         // Read fresh here (not the 5 s cache): this runs right after the permission is granted.
         val wantCamera = settings.needsCamera &&
             ContextCompat.checkSelfPermission(this, Manifest.permission.CAMERA) == PackageManager.PERMISSION_GRANTED
-        val n = buildNotification(lastNotif ?: NotifContent("Awake", "Starting…", "", false, R.drawable.ic_awake))
+        // Built only when it's posted (most calls find nothing to change).
+        fun n() = buildNotification(lastNotif ?: NotifContent("Awake", "Starting…", "", false, R.drawable.ic_awake))
         if (Build.VERSION.SDK_INT < 34) {
-            if (fgTypes == -1) startForeground(NOTIF_ID, n)
+            if (fgTypes == -1) startForeground(NOTIF_ID, n())
             fgTypes = 0
             return
         }
         var types = ServiceInfo.FOREGROUND_SERVICE_TYPE_SPECIAL_USE
         if (wantCamera) types = types or ServiceInfo.FOREGROUND_SERVICE_TYPE_CAMERA
         if (types == fgTypes) return
+        val n = n()
         try {
             ServiceCompat.startForeground(this, NOTIF_ID, n, types)
             fgTypes = types

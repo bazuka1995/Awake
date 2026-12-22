@@ -12,6 +12,7 @@ import androidx.work.OneTimeWorkRequestBuilder
 import androidx.work.PeriodicWorkRequestBuilder
 import androidx.work.WorkManager
 import androidx.work.WorkerParameters
+import com.google.android.gms.auth.GoogleAuthUtil
 import com.google.android.gms.auth.api.identity.AuthorizationRequest
 import com.google.android.gms.auth.api.identity.AuthorizationResult
 import com.google.android.gms.auth.api.identity.Identity
@@ -23,6 +24,8 @@ import kotlinx.coroutines.flow.drop
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
 import org.json.JSONObject
 import java.net.HttpURLConnection
@@ -48,6 +51,9 @@ object DriveBackup {
     /** A sign-in that needs you (consent, or Google forgot it): only the app can show that, not a background backup. */
     class NeedsSignIn : Exception("Sign in to Google again")
 
+    /** One Drive operation at a time (a scheduled backup and "Back up now" could otherwise both create the file). */
+    private val lock = Mutex()
+
     private val request = AuthorizationRequest.builder()
         .setRequestedScopes(listOf(Scope(SCOPE_APPDATA), Scope(SCOPE_EMAIL))).build()
 
@@ -60,16 +66,26 @@ object DriveBackup {
         }
     }
 
-    /** From the app's start: keep the schedule in step with the settings, and back up after changes. */
+    /**
+     * From the app's start: keep the schedule in step with the sign-in and frequency (however they change: the picker,
+     * a restore, signing in or out), and back up after changes.
+     */
     fun start(context: Context) {
         val app = context.applicationContext
-        schedule(app)
-        CoroutineScope(Dispatchers.Default).launch {
-            SettingsStore.flow
-                .map { runCatching { SettingsStore.export() }.getOrNull() }
+        val scope = CoroutineScope(Dispatchers.Default)
+        scope.launch {
+            SettingsStore.flow.map { it.driveAccount.isNotEmpty() to it.driveFrequency }.distinctUntilChanged()
+                .collect { schedule(app) }
+        }
+        scope.launch {
+            // What a backup holds: not Caffeinate's moment-to-moment state, the account or the Island's one-time secret.
+            SettingsStore.flow.map { it.copy(keepOn = false, timerEndsAt = 0, driveAccount = "", islandSecret = "") }
                 .distinctUntilChanged()
                 .drop(1) // what's there at start isn't a change
-                .collect { if (SettingsStore.value.driveAccount.isNotEmpty() && SettingsStore.value.driveFrequency == DriveFrequency.ON_CHANGE) backupSoon(app) }
+                .collect {
+                    val s = SettingsStore.value
+                    if (s.driveAccount.isNotEmpty() && s.driveFrequency == DriveFrequency.ON_CHANGE) backupSoon(app)
+                }
         }
     }
 
@@ -113,19 +129,20 @@ object DriveBackup {
         }.ifEmpty { "your Google account" }
         SettingsStore.update { it.copy(driveAccount = email) }
         EventLog.add(LogKind.INFO, "Google Drive backup: signed in as $email")
-        schedule(context)
         backupNow(context)
     }
 
     /** Signs out: Google forgets Awake's access, and scheduled backups stop. The backup in Drive stays. */
     suspend fun signOut(context: Context) {
-        runCatching { token(context) }.getOrNull()?.let { t ->
-            withContext(Dispatchers.IO) {
+        // Off the main thread: getting the token waits for Google Play services.
+        withContext(Dispatchers.IO) {
+            runCatching { token(context) }.getOrNull()?.let { t ->
                 runCatching { http("POST", "https://oauth2.googleapis.com/revoke?token=" + URLEncoder.encode(t, "UTF-8"), null) }
+                // Also from Google Play services' cache, or signing in again soon would get the revoked token back.
+                runCatching { GoogleAuthUtil.clearToken(context, t) }
             }
         }
-        SettingsStore.update { it.copy(driveAccount = "") }
-        WorkManager.getInstance(context).cancelUniqueWork(WORK_PERIODIC)
+        SettingsStore.update { it.copy(driveAccount = "") } // (stops the scheduled backups, through start())
         WorkManager.getInstance(context).cancelUniqueWork(WORK_CHANGE)
         context.getSharedPreferences(STATE, Context.MODE_PRIVATE).edit { remove("lastDriveBackup").remove("lastDriveError") }
         EventLog.add(LogKind.INFO, "Google Drive backup: signed out")
@@ -133,29 +150,45 @@ object DriveBackup {
 
     /** Uploads the settings now (from the app's button or the scheduled work). Errors are kept for the app to show. */
     suspend fun backupNow(context: Context): Result<Unit> = withContext(Dispatchers.IO) {
-        runCatching {
-            val t = token(context)
-            val body = SettingsStore.export()
-            val id = findFile(t)
-            if (id == null) {
-                // Create it in the app folder (metadata first), then put the contents in.
-                val created = http("POST", "https://www.googleapis.com/drive/v3/files?fields=id", t,
-                    JSONObject().put("name", FILE).put("parents", org.json.JSONArray().put("appDataFolder")).toString(), "application/json")
-                upload(t, JSONObject(created).getString("id"), body)
-            } else upload(t, id, body)
-        }.also { r -> setResult(context, r.exceptionOrNull()?.let { it.message ?: it.javaClass.simpleName }) }
+        lock.withLock { runCatching { withToken(context) { t -> backup(t) } } }
+            .also { r -> setResult(context, r.exceptionOrNull()?.let { it.message ?: it.javaClass.simpleName }) }
+    }
+
+    private fun backup(t: String) {
+        val body = SettingsStore.export()
+        val id = findFile(t)
+        if (id == null) {
+            // Create it in the app folder (metadata first), then put the contents in.
+            val created = http("POST", "https://www.googleapis.com/drive/v3/files?fields=id", t,
+                JSONObject().put("name", FILE).put("parents", org.json.JSONArray().put("appDataFolder")).toString(), "application/json")
+            upload(t, JSONObject(created).getString("id"), body)
+        } else upload(t, id, body)
     }
 
     /** Replaces every setting with the one in Drive. False when there isn't a backup there yet. */
     suspend fun restore(context: Context): Result<Boolean> = withContext(Dispatchers.IO) {
-        runCatching {
-            val t = token(context)
-            val id = findFile(t) ?: return@runCatching false
-            val json = http("GET", "https://www.googleapis.com/drive/v3/files/$id?alt=media", t)
-            if (!SettingsStore.import(context, json)) error("The backup in Drive couldn't be read")
-            EventLog.add(LogKind.INFO, "Settings restored from Google Drive")
-            schedule(context)
-            true
+        lock.withLock {
+            runCatching {
+                val json = withToken(context) { t ->
+                    findFile(t)?.let { id -> http("GET", "https://www.googleapis.com/drive/v3/files/$id?alt=media", t) }
+                } ?: return@runCatching false
+                if (!SettingsStore.import(context, json)) error("The backup in Drive couldn't be read")
+                EventLog.add(LogKind.INFO, "Settings restored from Google Drive")
+                true
+            }
+        }
+    }
+
+    /**
+     * Runs [block] with an access token. If Google turns the token down (access removed in the Google account, or it
+     * ran out early) it's dropped from Google Play services' cache and [block] tries once more with a fresh one; if
+     * that needs you, it fails with [NeedsSignIn].
+     */
+    private fun <T> withToken(context: Context, block: (String) -> T): T {
+        val t = token(context)
+        return try { block(t) } catch (_: NeedsSignIn) {
+            runCatching { GoogleAuthUtil.clearToken(context, t) }
+            block(token(context))
         }
     }
 
@@ -168,7 +201,9 @@ object DriveBackup {
 
     private fun findFile(token: String): String? {
         val q = URLEncoder.encode("name = '$FILE' and trashed = false", "UTF-8")
-        val list = JSONObject(http("GET", "https://www.googleapis.com/drive/v3/files?spaces=appDataFolder&fields=files(id)&q=$q", token))
+        // Newest first, in case there are ever two.
+        val list = JSONObject(http("GET", "https://www.googleapis.com/drive/v3/files?spaces=appDataFolder&fields=files(id)" +
+            "&orderBy=modifiedTime%20desc&q=$q", token))
         return list.optJSONArray("files")?.optJSONObject(0)?.optString("id")?.ifEmpty { null }
     }
 
