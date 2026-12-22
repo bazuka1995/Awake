@@ -29,6 +29,8 @@
             <action android:name="android.intent.action.MAIN" />
             <category android:name="android.intent.category.HOME" />
         </intent>
+        <!-- Tasker Island Integration: to see whether it's installed, and send it the Island's content. -->
+        <package android:name="pl.nes0x.taskerislandintergration" />
     </queries>
 
     <application
@@ -121,6 +123,17 @@
             <meta-data
                 android:name="android.appwidget.provider"
                 android:resource="@xml/awake_widget" />
+        </receiver>
+
+        <!-- Buttons tapped in the Essentials Island (from Tasker Island Integration, or passed on by Tasker).
+             Exported because those apps send them; each tap must carry Awake's Island secret. -->
+        <receiver
+            android:name=".IslandTapReceiver"
+            android:exported="true">
+            <intent-filter>
+                <action android:name="dev.awake.ISLAND_TAP" />
+                <action android:name="pl.nes0x.taskerislandintegration.TAPPED" />
+            </intent-filter>
         </receiver>
 
         <!-- Commands from MacroDroid, Tasker, etc. -->

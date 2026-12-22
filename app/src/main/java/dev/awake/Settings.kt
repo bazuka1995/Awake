@@ -93,6 +93,12 @@ data class Settings(
     val notifOnLockScreen: Boolean = true,
     /** Ask Android 16+ to show the status as a Live Update chip in the status bar (and in islands that show them). */
     val notifLiveUpdate: Boolean = false,
+    /** Show the status in the Essentials Island (through the Tasker Island Integration app) instead of a status bar icon. */
+    val islandEnabled: Boolean = false,
+    /** The token Tasker Island Integration shows in its settings (its commands are ignored without it). */
+    val islandToken: String = "",
+    /** Sent with the Island's buttons and checked when a tap comes back, so other apps can't fake taps. */
+    val islandSecret: String = "",
     /** Caffeinate ends (with its timer) when the screen is turned off. */
     val caffeinateOffWithScreen: Boolean = true,
     /** Falling asleep also ends Caffeinate; otherwise it only pauses playback and the screen stays on. */
@@ -209,6 +215,9 @@ object SettingsStore {
             notifButtons = sp.getBoolean("notifButtons", d.notifButtons),
             notifOnLockScreen = sp.getBoolean("notifOnLockScreen", d.notifOnLockScreen),
             notifLiveUpdate = sp.getBoolean("notifLiveUpdate", d.notifLiveUpdate),
+            islandEnabled = sp.getBoolean("islandEnabled", d.islandEnabled),
+            islandToken = sp.getString("islandToken", null) ?: d.islandToken,
+            islandSecret = sp.getString("islandSecret", null) ?: newToken().also { sp.edit().putString("islandSecret", it).apply() },
             caffeinateOffWithScreen = sp.getBoolean("caffeinateOffWithScreen", d.caffeinateOffWithScreen),
             asleepEndsCaffeinate = sp.getBoolean("asleepEndsCaffeinate", d.asleepEndsCaffeinate),
             warnBeforeSleep = sp.getBoolean("warnBeforeSleep", d.warnBeforeSleep),
@@ -268,6 +277,9 @@ object SettingsStore {
             .putBoolean("notifButtons", s.notifButtons)
             .putBoolean("notifOnLockScreen", s.notifOnLockScreen)
             .putBoolean("notifLiveUpdate", s.notifLiveUpdate)
+            .putBoolean("islandEnabled", s.islandEnabled)
+            .putString("islandToken", s.islandToken)
+            .putString("islandSecret", s.islandSecret)
             .putBoolean("caffeinateOffWithScreen", s.caffeinateOffWithScreen)
             .putBoolean("asleepEndsCaffeinate", s.asleepEndsCaffeinate)
             .putBoolean("warnBeforeSleep", s.warnBeforeSleep)

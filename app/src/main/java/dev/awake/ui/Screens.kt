@@ -622,7 +622,7 @@ fun AppSettingsScreen(s: Settings, status: Status, perms: Perms) = Page("Setting
                         NotifIcon.ALWAYS -> "The icon is always in the status bar."
                         NotifIcon.WHILE_AWAKE -> "The icon appears while something is keeping the screen on."
                         NotifIcon.NEVER -> "No icon."
-                    } + " With the icon, the notification sits with your other notifications (still silent); " +
+                    } + (if (s.islandEnabled) " Off while Essentials Island is on (Awake shows there instead)." else "") + " With the icon, the notification sits with your other notifications (still silent); " +
                         "without it, in the Silent section. Android only shows icons for notifications outside Silent.",
                     style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant,
                     modifier = Modifier.padding(top = 10.dp, start = 4.dp),
@@ -669,6 +669,7 @@ fun AppSettingsScreen(s: Settings, status: Status, perms: Perms) = Page("Setting
         },
     ))
     BatteryGroup(s, status)
+    IslandGroup(s)
     AutomationGroup(s)
     var history by remember { mutableStateOf(false) }
     if (history) HistorySheet { history = false }
