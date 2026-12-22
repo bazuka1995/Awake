@@ -1,0 +1,6 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Android 11 and older: Auto Backup to your Google account keeps only the settings file
+     (not the history, the diagnostics log or the rotation Awake saved to put back). -->
+<full-backup-content>
+    <include domain="sharedpref" path="awake.xml" />
+</full-backup-content>

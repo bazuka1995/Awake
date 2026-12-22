@@ -306,6 +306,7 @@ class AwakeService : LifecycleService() {
                 val cameraChanged = s.needsCamera != settings.needsCamera
                 // You turned Caffeinate on (after a fell-asleep pause): that's you, awake and asking for it.
                 if (s.keepOn && !settings.keepOn) asleepHold = false
+                if (settings.islandEnabled && !s.islandEnabled) Island.remove(this@AwakeService)
                 settings = s
                 if (!s.needsService) { stopSelf(); return@collect }
                 if (cameraChanged) goForeground()
@@ -347,6 +348,7 @@ class AwakeService : LifecycleService() {
         face.shutdown()
         screen.release()
         StatusStore.flow.value = Status(running = false)
+        Island.remove(this)
         val app = applicationContext
         kotlinx.coroutines.CoroutineScope(kotlinx.coroutines.Dispatchers.Default).launch { AwakeWidget.refresh(app) }
         super.onDestroy()
@@ -556,7 +558,7 @@ class AwakeService : LifecycleService() {
         // Read fresh here (not the 5 s cache): this runs right after the permission is granted.
         val wantCamera = settings.needsCamera &&
             ContextCompat.checkSelfPermission(this, Manifest.permission.CAMERA) == PackageManager.PERMISSION_GRANTED
-        val n = buildNotification(lastNotif ?: NotifContent("Awake", "Starting…", "", false))
+        val n = buildNotification(lastNotif ?: NotifContent("Awake", "Starting…", "", false, R.drawable.ic_awake))
         if (Build.VERSION.SDK_INT < 34) {
             if (fgTypes == -1) startForeground(NOTIF_ID, n)
             fgTypes = 0
@@ -1212,6 +1214,8 @@ class AwakeService : LifecycleService() {
 
     private fun channelFor(s: Settings, awake: Boolean): String {
         // Caffeinate always shows its coffee cup in the status bar, Live Update or not.
+        // Shown in the Essentials Island instead: no status bar icon.
+        if (s.islandEnabled) return CH_LOW
         val icon = s.keepOn || s.notifIcon == NotifIcon.ALWAYS || (s.notifIcon == NotifIcon.WHILE_AWAKE && awake)
         // Android only shows status bar icons for notifications above "silent", so the icon needs the normal level
         // (still without sound or vibration). Without the icon it sits in the Silent section.
@@ -1294,9 +1298,23 @@ class AwakeService : LifecycleService() {
             if (overarching == null && st.holdState != null) add("Phone: ${st.holdState.lowercase()}")
             st.note?.let { add(it) }
         }
-        val n = NotifContent(title, short, lines.joinToString("\n"), st.awake)
+        val icon = stateIcon(st, caffeinated, overarching)
+        val n = NotifContent(title, short, lines.joinToString("\n"), st.awake, icon)
+        if (s.islandEnabled) Island.show(this, Island.Content(
+            icon = icon,
+            text = when {
+                caffeinated && base.timerEndsAt > 0 -> "Until ${clock(base.timerEndsAt)}"
+                caffeinated -> "Caffeinate"
+                st.warningSec != null -> "Sleeping soon"
+                overarching != null -> overarching
+                st.awake -> st.reasons.firstOrNull() ?: "On"
+                else -> "Sleeps normally"
+            },
+            title = title, body = short, keepOn = caffeinated, eyes = s.faceMode,
+            rotation = AwakeService.defaultRotation(this).label,
+        ))
         // Rebuild only when something shown changes (text, look settings, or the buttons' labels).
-        val key = listOf(n, s.notifIcon, s.notifStateIcon, s.notifDetails, s.notifButtons,
+        val key = listOf(n, s.islandEnabled, s.notifIcon, s.notifStateIcon, s.notifDetails, s.notifButtons,
             s.notifOnLockScreen, s.notifLiveUpdate, base.keepOn, base.timerEndsAt,
             keyguardLocked)
         if (key == lastNotifKey) return
@@ -1305,7 +1323,21 @@ class AwakeService : LifecycleService() {
         getSystemService(NotificationManager::class.java).notify(NOTIF_ID, buildNotification(n))
     }
 
-    private data class NotifContent(val title: String, val short: String, val details: String, val awake: Boolean)
+    private data class NotifContent(val title: String, val short: String, val details: String, val awake: Boolean, val icon: Int)
+
+    /** The icon for what's happening: coffee cup, about to sleep, why it's kept on, or the moon when it sleeps normally. */
+    private fun stateIcon(st: Status, caffeinated: Boolean, overarching: String?): Int = when {
+        caffeinated -> R.drawable.ic_coffee
+        st.warningSec != null -> R.drawable.ic_snooze
+        !st.awake -> R.drawable.ic_sleep
+        overarching != null -> if (st.appRuleActive && st.foregroundLabel == overarching) R.drawable.ic_apps else R.drawable.ic_schedule
+        "Looking" in st.reasons || "You looked" in st.reasons -> R.drawable.ic_eye
+        "Touching" in st.reasons -> R.drawable.ic_touch
+        "In hand" in st.reasons || "Dark, in hand" in st.reasons -> R.drawable.ic_hand
+        "Angle" in st.reasons -> R.drawable.ic_angle
+        "Charging" in st.reasons -> R.drawable.ic_bolt
+        else -> R.drawable.ic_awake
+    }
 
     private fun buildNotification(n: NotifContent): Notification {
         val s = SettingsStore.value
@@ -1329,7 +1361,7 @@ class AwakeService : LifecycleService() {
             .setSmallIcon(
                 when {
                     caffeinated -> R.drawable.ic_coffee
-                    s.notifStateIcon && !n.awake -> R.drawable.ic_sleep
+                    s.notifStateIcon -> n.icon
                     else -> R.drawable.ic_awake
                 }
             )
@@ -1347,7 +1379,7 @@ class AwakeService : LifecycleService() {
             )
         // Live Update (Android 16+): a status bar chip, only while Caffeinate is on.
         // Android always shows those expanded; the rest of the time it's an ordinary, collapsible notification.
-        val live = s.notifLiveUpdate && caffeinated
+        val live = s.notifLiveUpdate && caffeinated && !s.islandEnabled
         if (live) {
             b.setRequestPromotedOngoing(true)
             if (s.timerEndsAt > 0) {

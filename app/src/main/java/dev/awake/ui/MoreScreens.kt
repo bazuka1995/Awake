@@ -541,3 +541,107 @@ fun AutomationGroup(s: Settings) {
         }
     }
 }
+
+private val IslandHelp = """Shows Awake in the Essentials Island: an icon that changes with what's happening (an eye while it sees you, Zz just before the screen sleeps, a coffee cup for Caffeinate, a moon when it sleeps normally) and, expanded, buttons for Caffeinate, Eyes, Rotate and All off. While it's on, the notification has no status bar icon.
+
+Setup
+1. Install Tasker Island Integration (github.com/Nes0x/TaskerIslandIntegration). You don't need Tasker for the Island itself.
+2. In Essentials, open Island → Island apps, turn on Tasker Island Integration and approve it.
+3. Open Tasker Island Integration, copy its token, and paste it below.
+4. Turn on "Show in Essentials Island".
+
+Buttons
+Tasker Island Integration only tells Tasker about taps, so the buttons need one of these:
+• With Tasker: make a profile Event → Intent Received, action pl.nes0x.taskerislandintegration.TAPPED. Its task: Send Intent, action dev.awake.ISLAND_TAP, package dev.awake, target Broadcast Receiver, extras id:%id and data:%data.
+• Without Tasker: turn on "Allow commands without a token" in Tasker Island Integration. Taps then come straight to Awake, but any app can then send it content and read its taps.
+
+Taps without Awake's own secret are ignored, so other apps can't press Awake's buttons."""
+
+@Composable
+fun IslandGroup(s: Settings) {
+    val context = LocalContext.current
+    var open by remember { mutableStateOf(false) }
+    var installed by remember { mutableStateOf(dev.awake.Island.bridgeInstalled(context)) }
+    LifecycleStartEffect(Unit) { installed = dev.awake.Island.bridgeInstalled(context); onStopOrDispose { } }
+    val clipboard = androidx.compose.ui.platform.LocalClipboardManager.current
+    SettingsGroup("Essentials Island", listOf(
+        {
+            SwitchRow("Show in Essentials Island",
+                if (installed) "A live icon and buttons in the Island, instead of the status bar icon"
+                else "Needs Tasker Island Integration (see How to set it up)",
+                s.islandEnabled, { v -> SettingsStore.update { it.copy(islandEnabled = v) }; dev.awake.AwakeService.sync(context) },
+                Icons.Rounded.Lightbulb, enabled = installed || s.islandEnabled)
+        },
+        {
+            ActionRow("How to set it up", "Install, approve in Essentials, token, and making the buttons work",
+                Icons.Rounded.Help, { Icon(if (open) Icons.Rounded.ExpandLess else Icons.Rounded.ExpandMore, null) }) { open = !open }
+        },
+    ))
+    if (open) {
+        Surface(color = MaterialTheme.colorScheme.surfaceContainerHigh, shape = RoundedCornerShape(24.dp),
+            modifier = Modifier.padding(horizontal = 16.dp).padding(top = 2.dp).fillMaxWidth()) {
+            Column(Modifier.padding(16.dp)) {
+                Text(IslandHelp, style = MaterialTheme.typography.bodyMedium)
+                var token by remember { mutableStateOf(s.islandToken) }
+                OutlinedTextField(token, { token = it.trim(); SettingsStore.update { st -> st.copy(islandToken = token) } },
+                    label = { Text("Tasker Island Integration token") }, singleLine = true,
+                    modifier = Modifier.fillMaxWidth().padding(top = 12.dp))
+                Row(Modifier.padding(top = 8.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    FilledTonalButton({ clipboard.setText(androidx.compose.ui.text.AnnotatedString("dev.awake.ISLAND_TAP")) }) { Text("Copy tap action") }
+                    OutlinedButton({ clipboard.setText(androidx.compose.ui.text.AnnotatedString(dev.awake.Island.TAPPED)) }) { Text("Copy TAPPED") }
+                }
+            }
+        }
+    }
+}
+
+/** Save every setting to a file, and load it back (after reinstalling, or on a new phone). */
+@Composable
+fun BackupGroup() {
+    val context = LocalContext.current
+    fun toast(t: String) = android.widget.Toast.makeText(context, t, android.widget.Toast.LENGTH_LONG).show()
+    val save = rememberLauncherForActivityResult(ActivityResultContracts.CreateDocument("application/json")) { uri ->
+        uri ?: return@rememberLauncherForActivityResult
+        runCatching {
+            context.contentResolver.openOutputStream(uri, "wt")!!.use { it.write(SettingsStore.export().toByteArray()) }
+        }.onSuccess { toast("Settings saved") }.onFailure { toast("Couldn't save: ${it.message}") }
+    }
+    val load = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
+        uri ?: return@rememberLauncherForActivityResult
+        val text = runCatching { context.contentResolver.openInputStream(uri)!!.use { it.readBytes().decodeToString() } }.getOrNull()
+        if (text != null && SettingsStore.import(context, text)) {
+            EventLog.add(LogKind.INFO, "Settings restored from a backup")
+            dev.awake.AwakeService.sync(context)
+            toast("Settings restored. Permissions aren't part of a backup: allow them again above if asked.")
+        } else toast("That file isn't an Awake settings backup")
+    }
+    val s by SettingsStore.flow.collectAsState()
+    var last by remember { mutableStateOf(dev.awake.CloudBackup.lastBackup(context)) }
+    LifecycleStartEffect(Unit) { last = dev.awake.CloudBackup.lastBackup(context); onStopOrDispose { } }
+    SettingsGroup("Backup", listOf(
+        {
+            SwitchRow("Back up to your Google account",
+                if (!s.cloudBackup) "Off: Awake's settings aren't sent to Google"
+                else "Android saves your settings about once a day (idle, charging, on Wi-Fi) and brings them back when you " +
+                    "reinstall or set up a new phone. " +
+                    if (last > 0) "Last backup: " + DateFormat.getDateTimeInstance(DateFormat.MEDIUM, DateFormat.SHORT).format(Date(last))
+                    else "No backup yet since this install.",
+                s.cloudBackup, { v -> SettingsStore.update { it.copy(cloudBackup = v) } }, Icons.Rounded.CloudUpload)
+        },
+        {
+            ActionRow("Google account and backup", "Turn on Google backup and choose the account, in Android's settings",
+                Icons.Rounded.AccountCircle) { dev.awake.CloudBackup.openSystemSettings(context) }
+        },
+        {
+            ActionRow("Back up settings", "Everything, including app rules, schedules and your tokens, to a file you choose",
+                Icons.Rounded.Save) {
+                save.launch("awake-settings-" + java.text.SimpleDateFormat("yyyy-MM-dd", java.util.Locale.ROOT).format(Date()) + ".json")
+            }
+        },
+        {
+            ActionRow("Restore settings", "Replaces all your settings with a backup", Icons.Rounded.Restore) {
+                load.launch(arrayOf("application/json", "text/plain", "application/octet-stream"))
+            }
+        },
+    ))
+}

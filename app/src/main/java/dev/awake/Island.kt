@@ -1,0 +1,132 @@
+package dev.awake
+
+import android.content.BroadcastReceiver
+import android.content.ComponentName
+import android.content.Context
+import android.content.Intent
+import android.graphics.Bitmap
+import android.graphics.Canvas
+import androidx.core.content.ContextCompat
+import org.json.JSONArray
+import org.json.JSONObject
+
+/**
+ * The Essentials Island, through the Tasker Island Integration app (a separate install, which Essentials lists under
+ * Island → Island apps). Awake sends it a pill (icon and short text) with an expanded view holding buttons.
+ *
+ * Button taps come back as the bridge's TAPPED broadcast. The bridge sends that only to Tasker unless its
+ * "Allow commands without a token" is on, so either a one-line Tasker profile passes it on as [TAP] or, in open
+ * mode, [IslandTapReceiver] hears TAPPED itself. Either way the tap must carry [Settings.islandSecret] in `data`.
+ */
+object Island {
+    const val BRIDGE_PACKAGE = "pl.nes0x.taskerislandintergration" // (sic: the bridge's own spelling)
+    private const val BRIDGE_RECEIVER = "$BRIDGE_PACKAGE.SendReceiver"
+    private const val SEND = "pl.nes0x.taskerislandintegration.SEND"
+    const val TAPPED = "pl.nes0x.taskerislandintegration.TAPPED"
+    /** What a Tasker relay sends Awake (extras id and data, copied from TAPPED's %id and %data). */
+    const val TAP = "dev.awake.ISLAND_TAP"
+    private const val KEY = "awake"
+
+    @Volatile private var lastSent: Any? = null
+    private val iconCache = HashMap<Int, String>()
+
+    fun bridgeInstalled(context: Context) = runCatching {
+        context.packageManager.getPackageInfo(BRIDGE_PACKAGE, 0); true
+    }.getOrDefault(false)
+
+    /** What the Island shows. Equal content isn't sent again. */
+    data class Content(val icon: Int, val text: String, val title: String, val body: String, val keepOn: Boolean, val eyes: Boolean, val rotation: String)
+
+    fun show(context: Context, c: Content) {
+        val s = SettingsStore.value
+        if (!s.islandEnabled) return
+        val key = listOf(c, s.islandToken, s.islandSecret)
+        if (key == lastSent) return
+        lastSent = key
+        val buttons = JSONArray()
+            .put(button(if (c.keepOn) "Caffeinate ✓" else "Caffeinate", "keep_on", s.islandSecret))
+            .put(button(if (c.eyes) "Eyes ✓" else "Eyes", "eyes", s.islandSecret))
+            .put(button("Rotate: ${c.rotation}", "rotate", s.islandSecret))
+            .put(button("All off", "all_off", s.islandSecret))
+        send(context, JSONObject()
+            .put("kind", "item")
+            .put("key", KEY)
+            .put("icon_b64", icon(context, c.icon))
+            .put("text", c.text.take(32))
+            .put("tone", "none")
+            .put("data", s.islandSecret)
+            .put("exp_title", c.title.take(32))
+            .put("exp_body", c.body)
+            .put("exp_icon_b64", icon(context, c.icon))
+            .put("exp_buttons", buttons)
+            .put("exp_button_columns", 2))
+    }
+
+    /** Takes Awake's pill off the Island (service stopped, or the setting turned off). */
+    fun remove(context: Context) {
+        if (lastSent == null && !SettingsStore.value.islandEnabled) return
+        lastSent = null
+        send(context, JSONObject().put("action", "remove").put("kind", "item").put("key", KEY))
+    }
+
+    private fun button(label: String, id: String, secret: String) =
+        JSONObject().put("label", label).put("id", id).put("value", secret).put("actions", "callback")
+
+    private fun send(context: Context, json: JSONObject) {
+        val token = SettingsStore.value.islandToken
+        val i = Intent(SEND).setComponent(ComponentName(BRIDGE_PACKAGE, BRIDGE_RECEIVER))
+            .putExtra("json", json.toString())
+        if (token.isNotBlank()) i.putExtra("token", token)
+        runCatching { context.sendBroadcast(i) }.onFailure { android.util.Log.w("Awake", "island send failed", it) }
+    }
+
+    /** A white 96 px PNG of a vector icon, Base64 (the bridge wants bitmaps, not resources). */
+    private fun icon(context: Context, res: Int): String = synchronized(iconCache) {
+        iconCache.getOrPut(res) {
+            val d = ContextCompat.getDrawable(context, res)!!.mutate()
+            val bmp = Bitmap.createBitmap(96, 96, Bitmap.Config.ARGB_8888)
+            d.setBounds(0, 0, 96, 96)
+            d.draw(Canvas(bmp))
+            val out = java.io.ByteArrayOutputStream()
+            bmp.compress(Bitmap.CompressFormat.PNG, 100, out)
+            android.util.Base64.encodeToString(out.toByteArray(), android.util.Base64.NO_WRAP)
+        }
+    }
+}
+
+/** A button tapped in the Island: from the bridge directly (its open mode) or passed on by Tasker. */
+class IslandTapReceiver : BroadcastReceiver() {
+    override fun onReceive(context: Context, intent: Intent) {
+        runCatching { handle(context, intent) }.onFailure { android.util.Log.w("Awake", "bad island tap", it) }
+    }
+
+    private fun handle(context: Context, intent: Intent) {
+        if (intent.action != Island.TAPPED && intent.action != Island.TAP) return
+        SettingsStore.init(context)
+        val s = SettingsStore.value
+        if (!s.islandEnabled) return
+        // Only Awake's own buttons carry the secret (as the item's data and each button's value).
+        val secret = s.islandSecret
+        if (secret.isEmpty() || (intent.getStringExtra("data") != secret && intent.getStringExtra("value") != secret)) return
+        when (intent.getStringExtra("id")) {
+            "keep_on" -> SettingsStore.setKeepOn(!s.keepOn)
+            "eyes" -> {
+                // Eye presence needs the camera: without it, open Awake to ask (as the tile does).
+                if (!s.faceMode && ContextCompat.checkSelfPermission(context, android.Manifest.permission.CAMERA) !=
+                    android.content.pm.PackageManager.PERMISSION_GRANTED) {
+                    // (Android may refuse to open it from the background; then nothing happens.)
+                    runCatching {
+                        context.startActivity(Intent(context, MainActivity::class.java)
+                            .putExtra(MainActivity.EXTRA_ASK, MainActivity.ASK_EYES).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
+                    }
+                    return
+                }
+                SettingsStore.update { it.copy(faceMode = !it.faceMode) }
+            }
+            "rotate" -> AwakeService.cycleDefaultRotation(context)
+            "all_off" -> SettingsStore.update { it.allOff() }
+            else -> return
+        }
+        AwakeService.sync(context)
+    }
+}
