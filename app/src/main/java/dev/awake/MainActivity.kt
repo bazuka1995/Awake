@@ -123,13 +123,21 @@ class MainActivity : ComponentActivity() {
             afterCamera = null
             resumes++
         }
-        val notifLauncher = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { resumes++ }
+        var notifAskedAt by remember { mutableLongStateOf(0L) }
+        val notifLauncher = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { ok ->
+            // The Allow button, after a refusal for good: Android answers at once without asking, so open the settings.
+            if (!ok && android.os.SystemClock.elapsedRealtime() - notifAskedAt < 400 && Build.VERSION.SDK_INT >= 33 &&
+                !shouldShowRequestPermissionRationale(Manifest.permission.POST_NOTIFICATIONS)
+            ) openNotificationSettings()
+            resumes++
+        }
 
         val perms = remember(resumes) {
             Perms(
                 overlay = SysSettings.canDrawOverlays(this@MainActivity),
                 camera = has(Manifest.permission.CAMERA),
-                notifications = Build.VERSION.SDK_INT < 33 || has(Manifest.permission.POST_NOTIFICATIONS),
+                // Also false when they're switched off in Android's settings (any version), not only when not allowed.
+                notifications = androidx.core.app.NotificationManagerCompat.from(this@MainActivity).areNotificationsEnabled(),
                 batteryUnrestricted = getSystemService(PowerManager::class.java).isIgnoringBatteryOptimizations(packageName),
                 writeSettings = SysSettings.System.canWrite(this@MainActivity),
                 usageAccess = ForegroundApp(this@MainActivity).permitted,
@@ -145,12 +153,13 @@ class MainActivity : ComponentActivity() {
                     }
                 },
                 askNotifications = {
-                    if (Build.VERSION.SDK_INT >= 33) notifLauncher.launch(Manifest.permission.POST_NOTIFICATIONS)
+                    if (Build.VERSION.SDK_INT >= 33 && !has(Manifest.permission.POST_NOTIFICATIONS)) {
+                        notifAskedAt = android.os.SystemClock.elapsedRealtime()
+                        notifLauncher.launch(Manifest.permission.POST_NOTIFICATIONS)
+                    } else openNotificationSettings() // allowed, but switched off in Android's settings
                 },
                 askBattery = { requestBatteryExemption() },
-                openNotificationSettings = {
-                    startActivity(Intent(SysSettings.ACTION_APP_NOTIFICATION_SETTINGS).putExtra(SysSettings.EXTRA_APP_PACKAGE, packageName))
-                },
+                openNotificationSettings = { openNotificationSettings() },
                 askUsageAccess = {
                     startActivity(Intent(SysSettings.ACTION_USAGE_ACCESS_SETTINGS, "package:$packageName".toUri()))
                 },
@@ -204,7 +213,7 @@ class MainActivity : ComponentActivity() {
                         Tab.Hand -> HandScreen(settings, status)
                         Tab.Rotate -> RotateScreen(settings, status, perms)
                         Tab.Apps -> AppsScreen(settings, status, perms)
-                        Tab.Schedules -> SchedulesScreen(settings, status)
+                        Tab.Schedules -> SchedulesScreen(settings, status, perms)
                         Tab.App -> AppSettingsScreen(settings, status, perms)
                     }
                 }
@@ -222,6 +231,12 @@ class MainActivity : ComponentActivity() {
     }
 
     private fun has(p: String) = ContextCompat.checkSelfPermission(this, p) == PackageManager.PERMISSION_GRANTED
+
+    private fun openNotificationSettings() {
+        runCatching {
+            startActivity(Intent(SysSettings.ACTION_APP_NOTIFICATION_SETTINGS).putExtra(SysSettings.EXTRA_APP_PACKAGE, packageName))
+        }
+    }
 
     @SuppressLint("BatteryLife")
     private fun requestBatteryExemption() {

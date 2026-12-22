@@ -11,6 +11,8 @@ import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.unit.dp
 import dev.awake.RotationMode
 import dev.awake.Schedule
@@ -22,19 +24,19 @@ import dev.awake.TriggerKind
 
 /** Schedules get their own tab: each one is drawn as what starts it, what it changes, and what ends it. */
 @Composable
-fun SchedulesScreen(s: Settings, status: Status) = Page("Schedules", status, scheduleLines(s, status)) {
+fun SchedulesScreen(s: Settings, status: Status, perms: Perms) = Page("Schedules", status, scheduleLines(s, status)) {
     var editing by remember { mutableStateOf<Schedule?>(null) }
     SettingsGroup(null, listOf {
         SwitchRow("Schedules", "Change settings at certain times: from a time, sunrise or sunset, until a time or until you fall asleep",
             s.schedulesOn, { v -> SettingsStore.update { it.copy(schedulesOn = v) } }, Icons.Rounded.Event)
     })
     if (s.schedulesOn) s.schedules.forEach { sc ->
-        ScheduleFlow(sc, active = sc.id in status.activeScheduleIds, masterOn = s.schedulesOn) { editing = sc }
+        ScheduleFlow(sc, active = sc.id in status.activeScheduleIds, masterOn = s.schedulesOn, perms) { editing = sc }
     }
     if (s.schedulesOn) SettingsGroup(null, listOf {
         ActionRow("New schedule", "Starts as a bedtime example you can change", Icons.Rounded.Add) { editing = newSchedule() }
     })
-    editing?.let { sc -> ScheduleSheet(sc, s, onDismiss = { editing = null }) }
+    editing?.let { sc -> ScheduleSheet(sc, s, perms, onDismiss = { editing = null }) }
 }
 
 internal fun scheduleLines(s: Settings, st: Status): List<LiveLine> = buildList {
@@ -51,7 +53,7 @@ private fun triggerIcon(kind: TriggerKind): ImageVector = when (kind) {
 }
 
 @Composable
-private fun ScheduleFlow(sc: Schedule, active: Boolean, masterOn: Boolean, onEdit: () -> Unit) {
+private fun ScheduleFlow(sc: Schedule, active: Boolean, masterOn: Boolean, perms: Perms, onEdit: () -> Unit) {
     val colors = MaterialTheme.colorScheme
     Surface(
         onClick = onEdit,
@@ -76,7 +78,8 @@ private fun ScheduleFlow(sc: Schedule, active: Boolean, masterOn: Boolean, onEdi
                 }
                 Switch(sc.enabled, { v ->
                     SettingsStore.update { st -> st.copy(schedules = st.schedules.map { if (it.id == sc.id) it.copy(enabled = v) else it }) }
-                })
+                    if (v && sc.changes.usesCamera) perms.askCamera {} // only asks if it isn't allowed yet
+                }, modifier = Modifier.semantics { contentDescription = sc.name })
             }
             Spacer(Modifier.height(12.dp))
             val changes = changeSteps(sc)

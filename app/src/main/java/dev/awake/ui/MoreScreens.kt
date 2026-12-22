@@ -26,6 +26,8 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.unit.dp
 import androidx.core.content.ContextCompat
 import dev.awake.EventLog
@@ -116,7 +118,8 @@ fun HistorySheet(onDismiss: () -> Unit) {
                 val d = day.format(Date(e.at))
                 if (d != lastDay) {
                     lastDay = d
-                    item(key = "day$d") {
+                    // Keyed by the entry under it, not the date: a clock or time zone change can bring a day back.
+                    item(key = "day-${e.id}") {
                         Text(d, style = MaterialTheme.typography.titleSmall, color = MaterialTheme.colorScheme.primary,
                             modifier = Modifier.padding(start = 8.dp, top = 16.dp, bottom = 4.dp))
                     }
@@ -305,7 +308,7 @@ private fun TriRow(label: String, v: Boolean?, onChange: (Boolean?) -> Unit) {
 }
 
 @Composable
-internal fun ScheduleSheet(initial: Schedule, s: Settings, onDismiss: () -> Unit) {
+internal fun ScheduleSheet(initial: Schedule, s: Settings, perms: Perms, onDismiss: () -> Unit) {
     var sc by remember { mutableStateOf(initial) }
     val isNew = s.schedules.none { it.id == initial.id }
     val usesSun = listOf(sc.start, sc.end).any { it.kind == TriggerKind.SUNRISE || it.kind == TriggerKind.SUNSET }
@@ -320,7 +323,11 @@ internal fun ScheduleSheet(initial: Schedule, s: Settings, onDismiss: () -> Unit
             Text("Days it starts", style = MaterialTheme.typography.titleMedium, modifier = Modifier.padding(top = 8.dp))
             Row(Modifier.fillMaxWidth().padding(top = 8.dp), horizontalArrangement = Arrangement.SpaceBetween) {
                 DayLetters.forEach { (d, l) ->
-                    FilterChip(d in sc.days, { sc = sc.copy(days = if (d in sc.days) sc.days - d else sc.days + d) }, { Text(l) })
+                    val dayName = remember(d) {
+                        java.text.DateFormatSymbols.getInstance().weekdays[d] // full name for TalkBack, not "T"
+                    }
+                    FilterChip(d in sc.days, { sc = sc.copy(days = if (d in sc.days) sc.days - d else sc.days + d) }, { Text(l) },
+                        modifier = Modifier.semantics { contentDescription = dayName })
                 }
             }
             Text("While it's on", style = MaterialTheme.typography.titleMedium, modifier = Modifier.padding(top = 16.dp))
@@ -347,6 +354,8 @@ internal fun ScheduleSheet(initial: Schedule, s: Settings, onDismiss: () -> Unit
                     SettingsStore.update { st ->
                         st.copy(schedules = if (isNew) st.schedules + saved else st.schedules.map { if (it.id == saved.id) saved else it })
                     }
+                    // Eye presence, Falling asleep and Follow face need the camera: ask now (only if not allowed yet).
+                    if (saved.enabled && saved.changes.usesCamera) perms.askCamera {}
                     onDismiss()
                 }) { Text("Save") }
             }
@@ -495,6 +504,8 @@ fun CalibrationWizard(s: Settings, onDismiss: () -> Unit) {
             }
         },
         dismissButton = { TextButton(onDismiss) { Text("Cancel") } },
+        // The steps have you pick the phone up and put it down: a stray touch outside mustn't throw the results away.
+        properties = androidx.compose.ui.window.DialogProperties(dismissOnClickOutside = false),
     )
 }
 
@@ -647,8 +658,15 @@ fun IslandGroup(s: Settings) {
                     modifier = Modifier.padding(horizontal = 16.dp).padding(top = 2.dp).fillMaxWidth()) {
                     Column(Modifier.padding(16.dp)) {
                         Text(IslandHelp, style = MaterialTheme.typography.bodyMedium)
+                        // Saved once you stop typing (or close this), not on every key: each save resends the pills.
                         var token by remember { mutableStateOf(s.islandToken) }
-                        OutlinedTextField(token, { token = it.trim(); SettingsStore.update { st -> st.copy(islandToken = token) } },
+                        var typed by remember { mutableStateOf(false) }
+                        fun save() { if (typed) { typed = false; SettingsStore.update { st -> st.copy(islandToken = token) } } }
+                        LaunchedEffect(token) { kotlinx.coroutines.delay(600); save() }
+                        DisposableEffect(Unit) { onDispose { save() } }
+                        // Changed elsewhere (a restore): show the new one, unless you're typing.
+                        LaunchedEffect(s.islandToken) { if (!typed) token = s.islandToken }
+                        OutlinedTextField(token, { token = it.trim(); typed = true },
                             label = { Text("Tasker Island Integration token") }, singleLine = true,
                             modifier = Modifier.fillMaxWidth().padding(top = 12.dp))
                         Row(Modifier.padding(top = 8.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {

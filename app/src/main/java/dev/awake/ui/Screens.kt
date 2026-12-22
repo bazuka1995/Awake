@@ -471,7 +471,11 @@ fun HandScreen(s: Settings, status: Status) = Page("Hand presence", status, hand
             SwitchRow("Keep on while I'm holding it", "At any angle, as long as it moves like it's in a hand",
                 s.heldMode, { v -> SettingsStore.update { it.copy(heldMode = v) } }, Icons.Rounded.PanTool)
         }
-        if (s.tiltMode || s.heldMode) {
+        // Also used by Eye presence's dark fallback, and by schedules that turn hand features on.
+        val handUsed = s.tiltMode || s.heldMode || (s.faceMode && s.darkFallback) || s.schedules.any {
+            it.changes.tiltMode == true || it.changes.heldMode == true || (it.changes.faceMode == true && s.darkFallback)
+        }
+        if (handUsed) {
             add {
                 var rest by remember(s.restSec) { mutableFloatStateOf(s.restSec.toFloat()) }
                 ControlRow("Still for this long = put down", "${rest.roundToInt()} s", null, Icons.Rounded.HourglassBottom) {
@@ -483,7 +487,8 @@ fun HandScreen(s: Settings, status: Status) = Page("Hand presence", status, hand
                 Column(Modifier.padding(16.dp)) {
                     Text("Hand-wobble sensitivity", style = MaterialTheme.typography.titleMedium)
                     Spacer(Modifier.height(8.dp))
-                    ChoiceGroup(listOf(0 to "Low", 1 to "Medium", 2 to "High"), s.motionSensitivity,
+                    // Calibrated: none of the presets is in use, so none is shown as picked.
+                    ChoiceGroup(listOf(0 to "Low", 1 to "Medium", 2 to "High"), if (s.customMotionThreshold > 0f) -1 else s.motionSensitivity,
                         { v -> SettingsStore.update { it.copy(motionSensitivity = v, customMotionThreshold = 0f) } })
                     Text(
                         if (s.customMotionThreshold > 0f) "Using your calibration (%.4f). Pick one of these to go back to a preset.".format(s.customMotionThreshold)
@@ -566,7 +571,8 @@ fun RotateScreen(s: Settings, status: Status, perms: Perms) = Page("Rotate", sta
     // Only when Awake changes rotation somewhere (otherwise there's nothing to leave to you).
     val controlsRotation = s.rotation != RotationMode.SYSTEM || usesFace ||
         (s.unfoldedRotation ?: RotationMode.SYSTEM) != RotationMode.SYSTEM ||
-        s.appRules.values.any { it.rotation != null } || s.presets.any { it.rule.rotation != null }
+        s.appRules.values.any { it.rotation != null } || s.presets.any { it.rule.rotation != null } ||
+        s.schedules.any { it.changes.rotation != null }
     if (controlsRotation) SettingsGroup("When you rotate yourself", listOf {
         var min by remember(s.rotationPauseMin) { mutableFloatStateOf(s.rotationPauseMin.toFloat()) }
         ControlRow("Leave it to you for", "${min.roundToInt()} min",
@@ -692,6 +698,7 @@ fun AppSettingsScreen(s: Settings, status: Status, perms: Perms) = Page("Setting
     if (history) HistorySheet { history = false }
     // Re-read the size whenever the switch changes or the screen is shown again.
     var diagKb by remember(s.diagnostics) { mutableLongStateOf(dev.awake.Diag.sizeKb()) }
+    androidx.lifecycle.compose.LifecycleResumeEffect(Unit) { diagKb = dev.awake.Diag.sizeKb(); onPauseOrDispose { } }
     SettingsGroup("History", listOfNotNull(
         {
             ActionRow("Why did my screen turn off?", "Every decision Awake made, newest first. Also opens from the status card.",
@@ -717,11 +724,12 @@ fun AppSettingsScreen(s: Settings, status: Status, perms: Perms) = Page("Setting
             SettingsStore.update { it.allOff() }
         }
     })
+    val context = androidx.compose.ui.platform.LocalContext.current
+    val version = remember {
+        runCatching { context.packageManager.getPackageInfo(context.packageName, 0).versionName }.getOrNull().orEmpty()
+    }
     Text(
-        "Tip: Quick Settings has three Awake tiles: Caffeinate, Rotation and Eye presence.\n\nAwake " +
-            androidx.compose.ui.platform.LocalContext.current.let { c ->
-                runCatching { c.packageManager.getPackageInfo(c.packageName, 0).versionName }.getOrNull().orEmpty()
-            },
+        "Tip: Quick Settings has three Awake tiles: Caffeinate, Rotation and Eye presence.\n\nAwake $version",
         style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant,
         modifier = Modifier.padding(horizontal = 32.dp, vertical = 16.dp),
     )
