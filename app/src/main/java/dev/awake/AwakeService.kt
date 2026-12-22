@@ -302,6 +302,9 @@ class AwakeService : LifecycleService() {
             addAction(Intent.ACTION_BATTERY_CHANGED)
         }
         ContextCompat.registerReceiver(this, receiver, filter, ContextCompat.RECEIVER_NOT_EXPORTED)
+        // Island taps in the bridge's open mode come as a broadcast to no app in particular, which Android only delivers
+        // to receivers registered while running (not to the manifest one). Checked for Awake's secret like any tap.
+        ContextCompat.registerReceiver(this, islandTaps, IntentFilter(Island.TAPPED), ContextCompat.RECEIVER_EXPORTED)
 
         lifecycleScope.launch {
             SettingsStore.flow.collect { s ->
@@ -317,6 +320,8 @@ class AwakeService : LifecycleService() {
         }
         handler.post(tick)
     }
+
+    private val islandTaps = IslandTapReceiver()
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
         super.onStartCommand(intent, flags, startId)
@@ -344,6 +349,7 @@ class AwakeService : LifecycleService() {
         handler.removeCallbacksAndMessages(null)
         EventLog.flush()
         runCatching { unregisterReceiver(receiver) }
+        runCatching { unregisterReceiver(islandTaps) }
         contentResolver.unregisterContentObserver(timeoutObserver)
         if (Build.VERSION.SDK_INT >= 29) runCatching { getSystemService(PowerManager::class.java).removeThermalStatusListener(thermalListener) }
         tilt.stop()
