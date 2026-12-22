@@ -594,3 +594,54 @@ fun IslandGroup(s: Settings) {
         }
     }
 }
+
+/** Save every setting to a file, and load it back (after reinstalling, or on a new phone). */
+@Composable
+fun BackupGroup() {
+    val context = LocalContext.current
+    fun toast(t: String) = android.widget.Toast.makeText(context, t, android.widget.Toast.LENGTH_LONG).show()
+    val save = rememberLauncherForActivityResult(ActivityResultContracts.CreateDocument("application/json")) { uri ->
+        uri ?: return@rememberLauncherForActivityResult
+        runCatching {
+            context.contentResolver.openOutputStream(uri, "wt")!!.use { it.write(SettingsStore.export().toByteArray()) }
+        }.onSuccess { toast("Settings saved") }.onFailure { toast("Couldn't save: ${it.message}") }
+    }
+    val load = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
+        uri ?: return@rememberLauncherForActivityResult
+        val text = runCatching { context.contentResolver.openInputStream(uri)!!.use { it.readBytes().decodeToString() } }.getOrNull()
+        if (text != null && SettingsStore.import(context, text)) {
+            EventLog.add(LogKind.INFO, "Settings restored from a backup")
+            dev.awake.AwakeService.sync(context)
+            toast("Settings restored. Permissions aren't part of a backup: allow them again above if asked.")
+        } else toast("That file isn't an Awake settings backup")
+    }
+    val s by SettingsStore.flow.collectAsState()
+    var last by remember { mutableStateOf(dev.awake.CloudBackup.lastBackup(context)) }
+    LifecycleStartEffect(Unit) { last = dev.awake.CloudBackup.lastBackup(context); onStopOrDispose { } }
+    SettingsGroup("Backup", listOf(
+        {
+            SwitchRow("Back up to your Google account",
+                if (!s.cloudBackup) "Off: Awake's settings aren't sent to Google"
+                else "Android saves your settings about once a day (idle, charging, on Wi-Fi) and brings them back when you " +
+                    "reinstall or set up a new phone. " +
+                    if (last > 0) "Last backup: " + DateFormat.getDateTimeInstance(DateFormat.MEDIUM, DateFormat.SHORT).format(Date(last))
+                    else "No backup yet since this install.",
+                s.cloudBackup, { v -> SettingsStore.update { it.copy(cloudBackup = v) } }, Icons.Rounded.CloudUpload)
+        },
+        {
+            ActionRow("Google account and backup", "Turn on Google backup and choose the account, in Android's settings",
+                Icons.Rounded.AccountCircle) { dev.awake.CloudBackup.openSystemSettings(context) }
+        },
+        {
+            ActionRow("Back up settings", "Everything, including app rules, schedules and your tokens, to a file you choose",
+                Icons.Rounded.Save) {
+                save.launch("awake-settings-" + java.text.SimpleDateFormat("yyyy-MM-dd", java.util.Locale.ROOT).format(Date()) + ".json")
+            }
+        },
+        {
+            ActionRow("Restore settings", "Replaces all your settings with a backup", Icons.Rounded.Restore) {
+                load.launch(arrayOf("application/json", "text/plain", "application/octet-stream"))
+            }
+        },
+    ))
+}

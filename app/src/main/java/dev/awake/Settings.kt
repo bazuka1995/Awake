@@ -95,6 +95,8 @@ data class Settings(
     val notifLiveUpdate: Boolean = false,
     /** Show the status in the Essentials Island (through the Tasker Island Integration app) instead of a status bar icon. */
     val islandEnabled: Boolean = false,
+    /** Let Android back the settings up to your Google account (see [CloudBackupAgent]). */
+    val cloudBackup: Boolean = true,
     /** The token Tasker Island Integration shows in its settings (its commands are ignored without it). */
     val islandToken: String = "",
     /** Sent with the Island's buttons and checked when a tap comes back, so other apps can't fake taps. */
@@ -177,6 +179,10 @@ object SettingsStore {
     fun init(context: Context) {
         if (::sp.isInitialized) return
         sp = context.getSharedPreferences("awake", Context.MODE_PRIVATE)
+        load(context)
+    }
+
+    private fun load(context: Context) {
         val d = Settings()
         state.value = Settings(
             keepOn = sp.getBoolean("keepOn", d.keepOn),
@@ -216,6 +222,7 @@ object SettingsStore {
             notifOnLockScreen = sp.getBoolean("notifOnLockScreen", d.notifOnLockScreen),
             notifLiveUpdate = sp.getBoolean("notifLiveUpdate", d.notifLiveUpdate),
             islandEnabled = sp.getBoolean("islandEnabled", d.islandEnabled),
+            cloudBackup = sp.getBoolean("cloudBackup", d.cloudBackup),
             islandToken = sp.getString("islandToken", null) ?: d.islandToken,
             islandSecret = sp.getString("islandSecret", null) ?: newToken().also { sp.edit().putString("islandSecret", it).apply() },
             caffeinateOffWithScreen = sp.getBoolean("caffeinateOffWithScreen", d.caffeinateOffWithScreen),
@@ -278,6 +285,7 @@ object SettingsStore {
             .putBoolean("notifOnLockScreen", s.notifOnLockScreen)
             .putBoolean("notifLiveUpdate", s.notifLiveUpdate)
             .putBoolean("islandEnabled", s.islandEnabled)
+            .putBoolean("cloudBackup", s.cloudBackup)
             .putString("islandToken", s.islandToken)
             .putString("islandSecret", s.islandSecret)
             .putBoolean("caffeinateOffWithScreen", s.caffeinateOffWithScreen)
@@ -298,6 +306,45 @@ object SettingsStore {
             .apply()
         state.value = s
         if (s.diagnostics != Diag.on) Diag.setOn(s.diagnostics)
+    }
+
+    /** Not backed up: whether Caffeinate is on right now and its timer belong to this moment, not to your setup. */
+    private val NOT_BACKED_UP = setOf("keepOn", "timerEndsAt")
+
+    /** Every setting (app rules, schedules and presets included) as JSON, to save to a file. */
+    @Synchronized
+    fun export(): String {
+        val out = JSONObject()
+        sp.all.forEach { (k, v) ->
+            if (k in NOT_BACKED_UP || v == null) return@forEach
+            val t = when (v) { is Boolean -> "b"; is Int -> "i"; is Long -> "l"; is Float -> "f"; is String -> "s"; else -> return@forEach }
+            out.put(k, JSONObject().put("t", t).put("v", v))
+        }
+        return JSONObject().put("app", "dev.awake").put("version", 1).put("settings", out).toString(2)
+    }
+
+    /** Replaces every setting with a backup from [export]. Returns false (and changes nothing) if it isn't one. */
+    @Synchronized
+    fun import(context: Context, json: String): Boolean {
+        val root = runCatching { JSONObject(json) }.getOrNull() ?: return false
+        if (root.optString("app") != "dev.awake") return false
+        val settings = root.optJSONObject("settings") ?: return false
+        val e = sp.edit().clear()
+        settings.keys().forEach { k ->
+            if (k in NOT_BACKED_UP) return@forEach
+            val o = settings.optJSONObject(k) ?: return@forEach
+            when (o.optString("t")) {
+                "b" -> e.putBoolean(k, o.optBoolean("v"))
+                "i" -> e.putInt(k, o.optInt("v"))
+                "l" -> e.putLong(k, o.optLong("v"))
+                "f" -> e.putFloat(k, o.optDouble("v").toFloat())
+                "s" -> e.putString(k, o.optString("v"))
+            }
+        }
+        e.commit()
+        load(context)
+        if (state.value.diagnostics != Diag.on) Diag.setOn(state.value.diagnostics)
+        return true
     }
 
     /** Turns manual keep-on on or off, starting its timer if one is set. */

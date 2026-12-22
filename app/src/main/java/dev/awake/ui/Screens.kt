@@ -694,6 +694,7 @@ fun AppSettingsScreen(s: Settings, status: Status, perms: Perms) = Page("Setting
             }
         } else null,
     ))
+    BackupGroup()
     SettingsGroup(null, listOf {
         ActionRow("Turn everything off", "Including app rules; your settings are kept for next time", Icons.Rounded.PowerSettingsNew) {
             SettingsStore.update { it.allOff() }
