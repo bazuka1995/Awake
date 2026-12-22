@@ -71,6 +71,8 @@ With "Status broadcasts" on (Settings → Automation, off by default because any
 
 Open the folder in Android Studio, or run `./gradlew assembleDebug`. You need JDK 17 and Android SDK 37. Install the APK from `app/build/outputs/apk/debug/`.
 
+**Building on a new computer:** its debug key is different, so (1) Google Drive sign-in fails until you add its SHA-1 as another Android client in the Google Cloud project (Google Auth Platform → Clients; get it with `keytool -list -v -keystore ~/.android/debug.keystore -storepass android -alias androiddebugkey`), and (2) it can't install over the copy on your phone without uninstalling, which erases settings: back up to Google Drive first, then restore.
+
 ## Permissions
 
 These are asked for when a feature needs them, and the Settings tab has a button for each: Display over other apps, Modify system settings, Usage access, Camera, Notifications and Unrestricted battery. Location (approximate) is asked for only to work out sunrise and sunset for schedules. If you refused the camera with "Don't ask again", asking again opens Awake's page in Android's settings so you can allow it there.
