@@ -25,7 +25,7 @@ android {
     defaultConfig {
         applicationId = "dev.awake"
         minSdk = 26
-        targetSdk = 36
+        targetSdk = 37
         versionCode = appVersionCode
         versionName = appVersionName
     }
