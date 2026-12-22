@@ -5,6 +5,7 @@ import android.content.Intent
 import android.content.pm.PackageManager
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.selection.toggleable
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
@@ -17,6 +18,7 @@ import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.ImageBitmap
@@ -361,10 +363,12 @@ private fun AppPicker(exclude: Set<String>, multi: Boolean, onDone: (Set<String>
                         Row(
                             verticalAlignment = Alignment.CenterVertically,
                             horizontalArrangement = Arrangement.spacedBy(16.dp),
-                            modifier = Modifier.fillMaxWidth().clickable {
-                                if (multi) chosen = if (app.pkg in chosen) chosen - app.pkg else chosen + app.pkg
-                                else onDone(setOf(app.pkg))
-                            }.padding(horizontal = 24.dp, vertical = 10.dp),
+                            // Choosing several: a checkbox row, so TalkBack says whether each app is chosen.
+                            modifier = Modifier.fillMaxWidth().then(
+                                if (multi) Modifier.toggleable(app.pkg in chosen, role = Role.Checkbox) { on ->
+                                    chosen = if (on) chosen + app.pkg else chosen - app.pkg
+                                } else Modifier.clickable { onDone(setOf(app.pkg)) }
+                            ).padding(horizontal = 24.dp, vertical = 10.dp),
                         ) {
                             AppIcon(app.pkg)
                             Text(app.label, style = MaterialTheme.typography.bodyLarge, modifier = Modifier.weight(1f))
