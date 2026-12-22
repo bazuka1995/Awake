@@ -1,5 +1,6 @@
 package dev.awake
 
+import androidx.core.content.edit
 import android.Manifest
 import android.app.Notification
 import android.app.NotificationChannel
@@ -824,7 +825,7 @@ class AwakeService : LifecycleService() {
         if (asleepWatch && eyesClosedSince > 0 && closedSec >= s.asleepSec) {
             if (mediaPlaying) pauseMedia()
             lastAsleepAt = wallNow
-            getSharedPreferences("awake_state", MODE_PRIVATE).edit().putLong("lastAsleepAt", wallNow).apply()
+            getSharedPreferences("awake_state", MODE_PRIVATE).edit { putLong("lastAsleepAt", wallNow) }
             EventLog.add(LogKind.SLEEP, "You fell asleep (eyes closed ${closedSec}s)" + if (mediaPlaying) ": paused playback" else "")
             asleepHold = true
             eyesClosedSince = 0; closedStreak = 0

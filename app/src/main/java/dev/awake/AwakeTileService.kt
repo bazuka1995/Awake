@@ -34,6 +34,7 @@ abstract class FollowingTile : TileService() {
     abstract fun refresh()
 
     /** Opens Awake (closing the shade), e.g. to ask for a permission the tile can't. */
+    @android.annotation.SuppressLint("StartActivityAndCollapseDeprecated") // only below Android 14, where it's the only way
     protected fun openApp(ask: String? = null) {
         val i = Intent(this, MainActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
         if (ask != null) i.putExtra(MainActivity.EXTRA_ASK, ask)

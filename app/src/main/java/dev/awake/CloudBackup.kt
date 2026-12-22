@@ -1,5 +1,6 @@
 package dev.awake
 
+import androidx.core.content.edit
 import android.app.backup.BackupAgent
 import android.app.backup.BackupDataInput
 import android.app.backup.BackupDataOutput
@@ -17,12 +18,14 @@ class CloudBackupAgent : BackupAgent() {
     override fun onFullBackup(data: FullBackupDataOutput) {
         if (!CloudBackup.enabled(this)) return // switched off: send nothing
         super.onFullBackup(data)
-        getSharedPreferences("awake_state", MODE_PRIVATE).edit().putLong("lastCloudBackup", System.currentTimeMillis()).apply()
+        getSharedPreferences("awake_state", MODE_PRIVATE).edit { putLong("lastCloudBackup", System.currentTimeMillis()) }
     }
 
+    @android.annotation.SuppressLint("ApplySharedPref")
     override fun onRestoreFinished() {
         // Restored on a new phone or after a reinstall: Caffeinate (and its timer) belonged to that moment, so start off.
-        getSharedPreferences("awake", MODE_PRIVATE).edit().putBoolean("keepOn", false).putLong("timerEndsAt", 0).commit()
+        // Written at once (commit): Android may end this process as soon as the restore finishes.
+        getSharedPreferences("awake", MODE_PRIVATE).edit(commit = true) { putBoolean("keepOn", false).putLong("timerEndsAt", 0) }
     }
 
     // Key/value backup isn't used (fullBackupOnly), but these must exist.

@@ -1,5 +1,6 @@
 <?xml version="1.0" encoding="utf-8"?>
-<manifest xmlns:android="http://schemas.android.com/apk/res/android">
+<manifest xmlns:android="http://schemas.android.com/apk/res/android"
+    xmlns:tools="http://schemas.android.com/tools">
 
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE" />
     <uses-permission android:name="android.permission.INTERNET" />
@@ -15,8 +16,9 @@
     <uses-permission android:name="android.permission.RECEIVE_BOOT_COMPLETED" />
     <uses-permission android:name="android.permission.ACCESS_COARSE_LOCATION" />
     <uses-permission android:name="android.permission.PACKAGE_USAGE_STATS"
-        xmlns:tools="http://schemas.android.com/tools" tools:ignore="ProtectedPermissions" />
+        tools:ignore="ProtectedPermissions" />
 
+    <uses-feature android:name="android.hardware.camera" android:required="false" />
     <uses-feature android:name="android.hardware.camera.front" android:required="false" />
 
     <!-- To list launcher apps for app rules. -->
@@ -135,7 +137,8 @@
              Exported because those apps send them; each tap must carry Awake's Island secret. -->
         <receiver
             android:name=".IslandTapReceiver"
-            android:exported="true">
+            android:exported="true"
+            tools:ignore="ExportedReceiver">
             <intent-filter>
                 <action android:name="dev.awake.ISLAND_TAP" />
                 <action android:name="pl.nes0x.taskerislandintegration.TAPPED" />
@@ -143,9 +146,11 @@
         </receiver>
 
         <!-- Commands from MacroDroid, Tasker, etc. -->
+        <!-- No permission: MacroDroid and Tasker can't hold one. Commands without the user's token are ignored. -->
         <receiver
             android:name=".CommandReceiver"
-            android:exported="true">
+            android:exported="true"
+            tools:ignore="ExportedReceiver">
             <intent-filter>
                 <action android:name="dev.awake.COMMAND" />
             </intent-filter>

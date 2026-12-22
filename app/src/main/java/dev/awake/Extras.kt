@@ -1,5 +1,6 @@
 package dev.awake
 
+import androidx.core.content.edit
 import android.content.Context
 import kotlinx.coroutines.flow.MutableStateFlow
 import org.json.JSONArray
@@ -220,6 +221,7 @@ object Diag {
 private val logIds = java.util.concurrent.atomic.AtomicLong()
 
 /** "Why did my screen turn off?": the last few hundred decisions, kept across restarts. */
+@android.annotation.SuppressLint("StaticFieldLeak") // holds only the application context
 object EventLog {
     private const val MAX = 1000 // about a day of normal use
     val entries = MutableStateFlow<List<LogEntry>>(emptyList())
@@ -263,13 +265,13 @@ object EventLog {
     private fun write(list: List<LogEntry>) {
         val a = JSONArray()
         list.forEach { a.put(JSONObject().put("t", it.at).put("k", it.kind.name).put("x", it.text)) }
-        context?.getSharedPreferences("awake_log", Context.MODE_PRIVATE)?.edit()?.putString("log", a.toString())?.apply()
+        context?.getSharedPreferences("awake_log", Context.MODE_PRIVATE)?.edit { putString("log", a.toString()) }
     }
 
     fun clear() {
         saver.removeCallbacks(saveSoon); savePending = false
         entries.value = emptyList()
         val c = context
-        writer.execute { c?.getSharedPreferences("awake_log", Context.MODE_PRIVATE)?.edit()?.clear()?.apply() }
+        writer.execute { c?.getSharedPreferences("awake_log", Context.MODE_PRIVATE)?.edit { clear() } }
     }
 }

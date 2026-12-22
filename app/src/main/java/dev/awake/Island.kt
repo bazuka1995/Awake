@@ -1,5 +1,6 @@
 package dev.awake
 
+import androidx.core.graphics.createBitmap
 import android.content.BroadcastReceiver
 import android.content.ComponentName
 import android.content.Context
@@ -130,7 +131,7 @@ object Island {
         iconCache.getOrPut(res to dark) {
             val d = ContextCompat.getDrawable(context, res)!!.mutate()
             if (dark) d.setTint(android.graphics.Color.BLACK)
-            val bmp = Bitmap.createBitmap(96, 96, Bitmap.Config.ARGB_8888)
+            val bmp = createBitmap(96, 96)
             d.setBounds(0, 0, 96, 96)
             d.draw(Canvas(bmp))
             val out = java.io.ByteArrayOutputStream()

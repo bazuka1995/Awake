@@ -563,9 +563,11 @@ fun RotateScreen(s: Settings, status: Status, perms: Perms) = Page("Rotate", sta
         SwitchRow("Swap landscape sides", "Turn on if landscape comes out upside down on your phone",
             s.swapSides, { v -> SettingsStore.update { it.copy(swapSides = v) } }, Icons.Rounded.SwapHoriz)
     }))
-    if (s.rotation != RotationMode.SYSTEM || usesFace || (s.unfoldedRotation ?: RotationMode.SYSTEM) != RotationMode.SYSTEM ||
-        s.appRules.values.any { it.rotation != null } || s.presets.any { it.rule.rotation != null })
-    SettingsGroup("When you rotate yourself", listOf {
+    // Only when Awake changes rotation somewhere (otherwise there's nothing to leave to you).
+    val controlsRotation = s.rotation != RotationMode.SYSTEM || usesFace ||
+        (s.unfoldedRotation ?: RotationMode.SYSTEM) != RotationMode.SYSTEM ||
+        s.appRules.values.any { it.rotation != null } || s.presets.any { it.rule.rotation != null }
+    if (controlsRotation) SettingsGroup("When you rotate yourself", listOf {
         var min by remember(s.rotationPauseMin) { mutableFloatStateOf(s.rotationPauseMin.toFloat()) }
         ControlRow("Leave it to you for", "${min.roundToInt()} min",
             "Tap auto-rotate in Quick Settings or the rotate button, and Awake stops changing rotation for this long",
@@ -689,7 +691,7 @@ fun AppSettingsScreen(s: Settings, status: Status, perms: Perms) = Page("Setting
     var history by remember { mutableStateOf(false) }
     if (history) HistorySheet { history = false }
     // Re-read the size whenever the switch changes or the screen is shown again.
-    var diagKb by remember(s.diagnostics) { mutableStateOf(dev.awake.Diag.sizeKb()) }
+    var diagKb by remember(s.diagnostics) { mutableLongStateOf(dev.awake.Diag.sizeKb()) }
     SettingsGroup("History", listOfNotNull(
         {
             ActionRow("Why did my screen turn off?", "Every decision Awake made, newest first. Also opens from the status card.",

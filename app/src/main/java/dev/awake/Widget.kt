@@ -63,8 +63,9 @@ class AwakeWidget : GlanceAppWidget() {
         SettingsStore.init(context)
         // Only what the widget shows, so it redraws when that changes and not every second with the sensors.
         val model = combine(SettingsStore.flow, StatusStore.flow) { s, st -> widgetModel(context, s, st) }.distinctUntilChanged()
+        val initial = widgetModel(context, SettingsStore.value, StatusStore.flow.value)
         provideContent {
-            val m by model.collectAsState(widgetModel(context, SettingsStore.value, StatusStore.flow.value))
+            val m by model.collectAsState(initial)
             GlanceTheme { Content(m) }
         }
     }

@@ -1,5 +1,6 @@
 package dev.awake
 
+import androidx.core.content.edit
 import android.annotation.SuppressLint
 import android.content.Context
 import android.content.pm.ActivityInfo
@@ -109,7 +110,7 @@ class ScreenController(private val context: Context) {
     fun releaseToUser() {
         expectAccel = null
         expectUser = null
-        saved.edit().clear().apply()
+        saved.edit { clear() }
     }
 
     /** [rotation] is a Surface.ROTATION_* value, [AUTO_ROTATE], or null to give rotation back to the user. */
@@ -123,17 +124,17 @@ class ScreenController(private val context: Context) {
                 if (saved.contains("accel")) {
                     SysSettings.System.putInt(cr, SysSettings.System.ACCELEROMETER_ROTATION, saved.getInt("accel", 1))
                     SysSettings.System.putInt(cr, SysSettings.System.USER_ROTATION, saved.getInt("user", 0))
-                    saved.edit().clear().apply()
+                    saved.edit { clear() }
                 }
                 return
             }
             expectAccel = if (rotation == AUTO_ROTATE) 1 else 0
             expectUser = if (rotation == AUTO_ROTATE) null else rotation
             if (!saved.contains("accel")) {
-                saved.edit()
-                    .putInt("accel", SysSettings.System.getInt(cr, SysSettings.System.ACCELEROMETER_ROTATION, 1))
-                    .putInt("user", SysSettings.System.getInt(cr, SysSettings.System.USER_ROTATION, 0))
-                    .apply()
+                saved.edit {
+                    putInt("accel", SysSettings.System.getInt(cr, SysSettings.System.ACCELEROMETER_ROTATION, 1))
+                    putInt("user", SysSettings.System.getInt(cr, SysSettings.System.USER_ROTATION, 0))
+                }
             }
             val wantAccel = if (rotation == AUTO_ROTATE) 1 else 0
             if (SysSettings.System.getInt(cr, SysSettings.System.ACCELEROMETER_ROTATION, 1) != wantAccel) {

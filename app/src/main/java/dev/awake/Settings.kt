@@ -1,5 +1,6 @@
 package dev.awake
 
+import androidx.core.content.edit
 import android.content.Context
 import android.content.SharedPreferences
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -218,7 +219,7 @@ object SettingsStore {
             rotationConfirmLooks = sp.getInt("rotationConfirmLooks", d.rotationConfirmLooks),
             faceBeatsGravity = sp.getBoolean("faceBeatsGravity", d.faceBeatsGravity),
             pocketDetection = sp.getBoolean("pocketDetection", d.pocketDetection),
-            automationToken = sp.getString("automationToken", null) ?: newToken().also { sp.edit().putString("automationToken", it).apply() },
+            automationToken = sp.getString("automationToken", null) ?: newToken().also { sp.edit { putString("automationToken", it) } },
             stateBroadcast = sp.getBoolean("stateBroadcast", d.stateBroadcast),
             diagnostics = sp.getBoolean("diagnostics", d.diagnostics),
             appRules = decodeRules(sp.getString("appRules", null)),
@@ -240,7 +241,7 @@ object SettingsStore {
             driveAccount = sp.getString("driveAccount", null) ?: d.driveAccount,
             driveFrequency = DriveFrequency.entries.firstOrNull { it.name == sp.getString("driveFrequency", null) } ?: d.driveFrequency,
             islandToken = sp.getString("islandToken", null) ?: d.islandToken,
-            islandSecret = sp.getString("islandSecret", null) ?: newToken().also { sp.edit().putString("islandSecret", it).apply() },
+            islandSecret = sp.getString("islandSecret", null) ?: newToken().also { sp.edit { putString("islandSecret", it) } },
             caffeinateOffWithScreen = sp.getBoolean("caffeinateOffWithScreen", d.caffeinateOffWithScreen),
             asleepEndsCaffeinate = sp.getBoolean("asleepEndsCaffeinate", d.asleepEndsCaffeinate),
             warnBeforeSleep = sp.getBoolean("warnBeforeSleep", d.warnBeforeSleep),
@@ -263,68 +264,68 @@ object SettingsStore {
     @Synchronized
     fun update(transform: (Settings) -> Settings) {
         val s = transform(state.value)
-        sp.edit()
-            .putBoolean("keepOn", s.keepOn)
-            .putInt("timerMinutes", s.timerMinutes)
-            .putLong("timerEndsAt", s.timerEndsAt)
-            .putBoolean("whileCharging", s.whileCharging)
-            .putBoolean("tiltMode", s.tiltMode)
-            .putInt("tiltMin", s.tiltMin)
-            .putInt("tiltMax", s.tiltMax)
-            .putBoolean("ignoreResting", s.ignoreResting)
-            .putInt("restSec", s.restSec)
-            .putBoolean("heldMode", s.heldMode)
-            .putInt("motionSensitivity", s.motionSensitivity)
-            .putBoolean("faceMode", s.faceMode)
-            .putBoolean("requireEyesOpen", s.requireEyesOpen)
-            .putInt("faceIntervalSec", s.faceIntervalSec)
-            .putInt("faceGraceSec", s.faceGraceSec)
-            .putBoolean("darkFallback", s.darkFallback)
-            .putString("rotation", s.rotation.name)
-            .putBoolean("swapSides", s.swapSides)
-            .putInt("rotationPauseMin", s.rotationPauseMin)
-            .putInt("rotationConfirmLooks", s.rotationConfirmLooks)
-            .putBoolean("faceBeatsGravity", s.faceBeatsGravity)
-            .putBoolean("pocketDetection", s.pocketDetection)
-            .putString("automationToken", s.automationToken)
-            .putBoolean("stateBroadcast", s.stateBroadcast)
-            .putBoolean("diagnostics", s.diagnostics)
-            .putString("appRules", encodeRules(s.appRules))
-            .putString("presets", encodePresets(s.presets))
-            .putBoolean("appRulesOn", s.appRulesOn)
-            .putBoolean("statusNotification", s.statusNotification)
-            .putString("notifIcon", s.notifIcon.name)
-            .putBoolean("notifHighPriority", s.notifHighPriority)
-            .putBoolean("notifStateIcon", s.notifStateIcon)
-            .putBoolean("notifDetails", s.notifDetails)
-            .putBoolean("notifButtons", s.notifButtons)
-            .putBoolean("notifOnLockScreen", s.notifOnLockScreen)
-            .putBoolean("notifLiveUpdate", s.notifLiveUpdate)
-            .putBoolean("islandEnabled", s.islandEnabled)
-            .putBoolean("islandChip", s.islandChip)
-            .putBoolean("islandIconOnly", s.islandIconOnly)
-            .putString("islandCaffeinate", s.islandCaffeinate.name)
-            .putBoolean("cloudBackup", s.cloudBackup)
-            .putString("driveAccount", s.driveAccount)
-            .putString("driveFrequency", s.driveFrequency.name)
-            .putString("islandToken", s.islandToken)
-            .putString("islandSecret", s.islandSecret)
-            .putBoolean("caffeinateOffWithScreen", s.caffeinateOffWithScreen)
-            .putBoolean("asleepEndsCaffeinate", s.asleepEndsCaffeinate)
-            .putBoolean("warnBeforeSleep", s.warnBeforeSleep)
-            .putInt("warnSec", s.warnSec)
-            .putFloat("customMotionThreshold", s.customMotionThreshold)
-            .putBoolean("asleepMode", s.asleepMode)
-            .putInt("asleepSec", s.asleepSec)
-            .putString("unfoldedRotation", s.unfoldedRotation?.name)
-            .putBoolean("unfoldedKeepOn", s.unfoldedKeepOn)
-            .putBoolean("batteryGuard", s.batteryGuard)
-            .putInt("minBattery", s.minBattery)
-            .putString("schedules", ScheduleJson.encode(s.schedules))
-            .putBoolean("schedulesOn", s.schedulesOn)
-            .putString("lat", s.lat?.toString())
-            .putString("lon", s.lon?.toString())
-            .apply()
+        sp.edit {
+            putBoolean("keepOn", s.keepOn)
+            putInt("timerMinutes", s.timerMinutes)
+            putLong("timerEndsAt", s.timerEndsAt)
+            putBoolean("whileCharging", s.whileCharging)
+            putBoolean("tiltMode", s.tiltMode)
+            putInt("tiltMin", s.tiltMin)
+            putInt("tiltMax", s.tiltMax)
+            putBoolean("ignoreResting", s.ignoreResting)
+            putInt("restSec", s.restSec)
+            putBoolean("heldMode", s.heldMode)
+            putInt("motionSensitivity", s.motionSensitivity)
+            putBoolean("faceMode", s.faceMode)
+            putBoolean("requireEyesOpen", s.requireEyesOpen)
+            putInt("faceIntervalSec", s.faceIntervalSec)
+            putInt("faceGraceSec", s.faceGraceSec)
+            putBoolean("darkFallback", s.darkFallback)
+            putString("rotation", s.rotation.name)
+            putBoolean("swapSides", s.swapSides)
+            putInt("rotationPauseMin", s.rotationPauseMin)
+            putInt("rotationConfirmLooks", s.rotationConfirmLooks)
+            putBoolean("faceBeatsGravity", s.faceBeatsGravity)
+            putBoolean("pocketDetection", s.pocketDetection)
+            putString("automationToken", s.automationToken)
+            putBoolean("stateBroadcast", s.stateBroadcast)
+            putBoolean("diagnostics", s.diagnostics)
+            putString("appRules", encodeRules(s.appRules))
+            putString("presets", encodePresets(s.presets))
+            putBoolean("appRulesOn", s.appRulesOn)
+            putBoolean("statusNotification", s.statusNotification)
+            putString("notifIcon", s.notifIcon.name)
+            putBoolean("notifHighPriority", s.notifHighPriority)
+            putBoolean("notifStateIcon", s.notifStateIcon)
+            putBoolean("notifDetails", s.notifDetails)
+            putBoolean("notifButtons", s.notifButtons)
+            putBoolean("notifOnLockScreen", s.notifOnLockScreen)
+            putBoolean("notifLiveUpdate", s.notifLiveUpdate)
+            putBoolean("islandEnabled", s.islandEnabled)
+            putBoolean("islandChip", s.islandChip)
+            putBoolean("islandIconOnly", s.islandIconOnly)
+            putString("islandCaffeinate", s.islandCaffeinate.name)
+            putBoolean("cloudBackup", s.cloudBackup)
+            putString("driveAccount", s.driveAccount)
+            putString("driveFrequency", s.driveFrequency.name)
+            putString("islandToken", s.islandToken)
+            putString("islandSecret", s.islandSecret)
+            putBoolean("caffeinateOffWithScreen", s.caffeinateOffWithScreen)
+            putBoolean("asleepEndsCaffeinate", s.asleepEndsCaffeinate)
+            putBoolean("warnBeforeSleep", s.warnBeforeSleep)
+            putInt("warnSec", s.warnSec)
+            putFloat("customMotionThreshold", s.customMotionThreshold)
+            putBoolean("asleepMode", s.asleepMode)
+            putInt("asleepSec", s.asleepSec)
+            putString("unfoldedRotation", s.unfoldedRotation?.name)
+            putBoolean("unfoldedKeepOn", s.unfoldedKeepOn)
+            putBoolean("batteryGuard", s.batteryGuard)
+            putInt("minBattery", s.minBattery)
+            putString("schedules", ScheduleJson.encode(s.schedules))
+            putBoolean("schedulesOn", s.schedulesOn)
+            putString("lat", s.lat?.toString())
+            putString("lon", s.lon?.toString())
+        }
         state.value = s
         if (s.diagnostics != Diag.on) Diag.setOn(s.diagnostics)
     }
@@ -351,20 +352,21 @@ object SettingsStore {
         if (root.optString("app") != "dev.awake") return false
         val settings = root.optJSONObject("settings") ?: return false
         val account = sp.getString("driveAccount", null) // stays signed in to Drive on this phone
-        val e = sp.edit().clear()
-        if (account != null) e.putString("driveAccount", account)
-        settings.keys().forEach { k ->
-            if (k in NOT_BACKED_UP) return@forEach
-            val o = settings.optJSONObject(k) ?: return@forEach
-            when (o.optString("t")) {
-                "b" -> e.putBoolean(k, o.optBoolean("v"))
-                "i" -> e.putInt(k, o.optInt("v"))
-                "l" -> e.putLong(k, o.optLong("v"))
-                "f" -> e.putFloat(k, o.optDouble("v").toFloat())
-                "s" -> e.putString(k, o.optString("v"))
+        sp.edit {
+            clear()
+            if (account != null) putString("driveAccount", account)
+            settings.keys().forEach { k ->
+                if (k in NOT_BACKED_UP) return@forEach
+                val o = settings.optJSONObject(k) ?: return@forEach
+                when (o.optString("t")) {
+                    "b" -> putBoolean(k, o.optBoolean("v"))
+                    "i" -> putInt(k, o.optInt("v"))
+                    "l" -> putLong(k, o.optLong("v"))
+                    "f" -> putFloat(k, o.optDouble("v").toFloat())
+                    "s" -> putString(k, o.optString("v"))
+                }
             }
         }
-        e.commit()
         load(context)
         if (state.value.diagnostics != Diag.on) Diag.setOn(state.value.diagnostics)
         return true

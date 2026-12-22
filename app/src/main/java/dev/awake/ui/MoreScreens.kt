@@ -392,7 +392,9 @@ private fun lastLocation(context: Context, done: (Location?) -> Unit) {
     }.getOrNull()
     if (last != null) return done(last)
     if (Build.VERSION.SDK_INT >= 30) {
-        val provider = listOf(LocationManager.NETWORK_PROVIDER, LocationManager.FUSED_PROVIDER, LocationManager.GPS_PROVIDER)
+        // The fused provider only exists from Android 12.
+        val provider = listOfNotNull(LocationManager.NETWORK_PROVIDER,
+            if (Build.VERSION.SDK_INT >= 31) LocationManager.FUSED_PROVIDER else null, LocationManager.GPS_PROVIDER)
             .firstOrNull { runCatching { lm.isProviderEnabled(it) }.getOrDefault(false) } ?: return done(null)
         runCatching { lm.getCurrentLocation(provider, null, context.mainExecutor) { done(it) } }.onFailure { done(null) }
     } else done(null)
@@ -682,10 +684,10 @@ fun BackupGroup() {
         } else toast("That file isn't an Awake settings backup")
     }
     val s by SettingsStore.flow.collectAsState()
-    var last by remember { mutableStateOf(dev.awake.CloudBackup.lastBackup(context)) }
+    var last by remember { mutableLongStateOf(dev.awake.CloudBackup.lastBackup(context)) }
     LifecycleStartEffect(Unit) { last = dev.awake.CloudBackup.lastBackup(context); onStopOrDispose { } }
     val scope = rememberCoroutineScope()
-    var driveLast by remember { mutableStateOf(dev.awake.DriveBackup.lastBackup(context)) }
+    var driveLast by remember { mutableLongStateOf(dev.awake.DriveBackup.lastBackup(context)) }
     var driveError by remember { mutableStateOf(dev.awake.DriveBackup.lastError(context)) }
     var busy by remember { mutableStateOf<String?>(null) }
     fun refreshDrive() { driveLast = dev.awake.DriveBackup.lastBackup(context); driveError = dev.awake.DriveBackup.lastError(context) }

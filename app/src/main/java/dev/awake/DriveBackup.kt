@@ -1,5 +1,6 @@
 package dev.awake
 
+import androidx.core.content.edit
 import android.app.Activity
 import android.content.Context
 import androidx.work.Constraints
@@ -53,9 +54,10 @@ object DriveBackup {
     fun lastBackup(c: Context) = c.getSharedPreferences(STATE, Context.MODE_PRIVATE).getLong("lastDriveBackup", 0)
     fun lastError(c: Context) = c.getSharedPreferences(STATE, Context.MODE_PRIVATE).getString("lastDriveError", null)
     private fun setResult(c: Context, error: String?) {
-        val e = c.getSharedPreferences(STATE, Context.MODE_PRIVATE).edit().putString("lastDriveError", error)
-        if (error == null) e.putLong("lastDriveBackup", System.currentTimeMillis())
-        e.apply()
+        c.getSharedPreferences(STATE, Context.MODE_PRIVATE).edit {
+            putString("lastDriveError", error)
+            if (error == null) putLong("lastDriveBackup", System.currentTimeMillis())
+        }
     }
 
     /** From the app's start: keep the schedule in step with the settings, and back up after changes. */
@@ -125,7 +127,7 @@ object DriveBackup {
         SettingsStore.update { it.copy(driveAccount = "") }
         WorkManager.getInstance(context).cancelUniqueWork(WORK_PERIODIC)
         WorkManager.getInstance(context).cancelUniqueWork(WORK_CHANGE)
-        context.getSharedPreferences(STATE, Context.MODE_PRIVATE).edit().remove("lastDriveBackup").remove("lastDriveError").apply()
+        context.getSharedPreferences(STATE, Context.MODE_PRIVATE).edit { remove("lastDriveBackup").remove("lastDriveError") }
         EventLog.add(LogKind.INFO, "Google Drive backup: signed out")
     }
 

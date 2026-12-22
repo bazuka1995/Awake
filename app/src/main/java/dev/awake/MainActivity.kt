@@ -1,10 +1,10 @@
 package dev.awake
 
+import androidx.core.net.toUri
 import android.Manifest
 import android.annotation.SuppressLint
 import android.content.Intent
 import android.content.pm.PackageManager
-import android.net.Uri
 import android.os.Build
 import android.os.Bundle
 import android.os.PowerManager
@@ -117,7 +117,7 @@ class MainActivity : ComponentActivity() {
             ) {
                 // Refused for good earlier, so Android answered without showing anything: open the app's settings.
                 runCatching {
-                    startActivity(Intent(SysSettings.ACTION_APPLICATION_DETAILS_SETTINGS, Uri.parse("package:$packageName")))
+                    startActivity(Intent(SysSettings.ACTION_APPLICATION_DETAILS_SETTINGS, "package:$packageName".toUri()))
                 }
             }
             afterCamera = null
@@ -134,7 +134,7 @@ class MainActivity : ComponentActivity() {
                 writeSettings = SysSettings.System.canWrite(this@MainActivity),
                 usageAccess = ForegroundApp(this@MainActivity).permitted,
                 askOverlay = {
-                    startActivity(Intent(SysSettings.ACTION_MANAGE_OVERLAY_PERMISSION, Uri.parse("package:$packageName")))
+                    startActivity(Intent(SysSettings.ACTION_MANAGE_OVERLAY_PERMISSION, "package:$packageName".toUri()))
                 },
                 askCamera = { then ->
                     if (has(Manifest.permission.CAMERA)) then()
@@ -152,10 +152,10 @@ class MainActivity : ComponentActivity() {
                     startActivity(Intent(SysSettings.ACTION_APP_NOTIFICATION_SETTINGS).putExtra(SysSettings.EXTRA_APP_PACKAGE, packageName))
                 },
                 askUsageAccess = {
-                    startActivity(Intent(SysSettings.ACTION_USAGE_ACCESS_SETTINGS, Uri.parse("package:$packageName")))
+                    startActivity(Intent(SysSettings.ACTION_USAGE_ACCESS_SETTINGS, "package:$packageName".toUri()))
                 },
                 askWriteSettings = {
-                    startActivity(Intent(SysSettings.ACTION_MANAGE_WRITE_SETTINGS, Uri.parse("package:$packageName")))
+                    startActivity(Intent(SysSettings.ACTION_MANAGE_WRITE_SETTINGS, "package:$packageName".toUri()))
                 },
             )
         }
@@ -224,7 +224,7 @@ class MainActivity : ComponentActivity() {
     @SuppressLint("BatteryLife")
     private fun requestBatteryExemption() {
         runCatching {
-            startActivity(Intent(SysSettings.ACTION_REQUEST_IGNORE_BATTERY_OPTIMIZATIONS, Uri.parse("package:$packageName")))
+            startActivity(Intent(SysSettings.ACTION_REQUEST_IGNORE_BATTERY_OPTIMIZATIONS, "package:$packageName".toUri()))
         }.onFailure { startActivity(Intent(SysSettings.ACTION_IGNORE_BATTERY_OPTIMIZATION_SETTINGS)) }
     }
 }
