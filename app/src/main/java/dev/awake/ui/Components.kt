@@ -1,6 +1,7 @@
 package dev.awake.ui
 
 import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.animateContentSize
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -40,7 +41,8 @@ fun groupShape(index: Int, count: Int) = RoundedCornerShape(
 @Composable
 fun SettingsGroup(title: String?, rows: List<@Composable () -> Unit>) {
     // Every group starts the same distance below whatever is above it; a title sits in that gap.
-    Column(Modifier.padding(horizontal = 16.dp).padding(top = GroupGap)) {
+    // Grows and shrinks smoothly when rows appear or go (a switch that shows or hides the settings under it).
+    Column(Modifier.padding(horizontal = 16.dp).padding(top = GroupGap).animateContentSize()) {
         if (title != null) {
             Text(
                 title,
@@ -54,7 +56,7 @@ fun SettingsGroup(title: String?, rows: List<@Composable () -> Unit>) {
                 Surface(
                     shape = groupShape(i, rows.size),
                     color = MaterialTheme.colorScheme.surfaceBright,
-                    modifier = Modifier.fillMaxWidth(),
+                    modifier = Modifier.fillMaxWidth().animateContentSize(),
                 ) { row() }
             }
         }

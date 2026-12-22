@@ -23,6 +23,7 @@ import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.unit.dp
@@ -517,30 +518,32 @@ fun AutomationGroup(s: Settings) {
     var open by remember { mutableStateOf(false) }
     val clipboard = androidx.compose.ui.platform.LocalClipboardManager.current
     SettingsGroup("Automation", listOf {
-        ActionRow("MacroDroid and Tasker", "Control Awake from your macros, and react when the screen is kept on",
-            Icons.Rounded.SmartToy, { Icon(if (open) Icons.Rounded.ExpandLess else Icons.Rounded.ExpandMore, null) }) { open = !open }
-    })
-    if (open) {
-        Surface(color = MaterialTheme.colorScheme.surfaceContainerHigh, shape = RoundedCornerShape(24.dp),
-            modifier = Modifier.padding(horizontal = 16.dp).padding(top = 2.dp).fillMaxWidth()) {
-            Column(Modifier.padding(16.dp)) {
-                Text(AutomationHelp, style = MaterialTheme.typography.bodyMedium)
-                Text("Your token: ${s.automationToken}", style = MaterialTheme.typography.titleMedium, modifier = Modifier.padding(top = 12.dp))
-                Row(Modifier.padding(top = 8.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    FilledTonalButton({ clipboard.setText(androidx.compose.ui.text.AnnotatedString(s.automationToken)) }) { Text("Copy token") }
-                    OutlinedButton({ SettingsStore.update { it.copy(automationToken = dev.awake.newToken()) } }) { Text("New token") }
-                }
-                Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.padding(top = 8.dp)) {
-                    Text("Status broadcasts", style = MaterialTheme.typography.bodyLarge, modifier = Modifier.weight(1f))
-                    Switch(s.stateBroadcast, { v -> SettingsStore.update { it.copy(stateBroadcast = v) } })
-                }
-                Row(Modifier.padding(top = 8.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    FilledTonalButton({ clipboard.setText(androidx.compose.ui.text.AnnotatedString("dev.awake.COMMAND")) }) { Text("Copy action") }
-                    OutlinedButton({ clipboard.setText(androidx.compose.ui.text.AnnotatedString("dev.awake.STATE")) }) { Text("Copy state action") }
+        Column {
+            ActionRow("MacroDroid and Tasker", "Control Awake from your macros, and react when the screen is kept on",
+                Icons.Rounded.SmartToy, { ExpandArrow(open) }) { open = !open }
+            Expanding(open) {
+                Surface(color = MaterialTheme.colorScheme.surfaceContainerHigh, shape = RoundedCornerShape(24.dp),
+                    modifier = Modifier.padding(horizontal = 16.dp).padding(top = 2.dp).fillMaxWidth()) {
+                    Column(Modifier.padding(16.dp)) {
+                        Text(AutomationHelp, style = MaterialTheme.typography.bodyMedium)
+                        Text("Your token: ${s.automationToken}", style = MaterialTheme.typography.titleMedium, modifier = Modifier.padding(top = 12.dp))
+                        Row(Modifier.padding(top = 8.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                            FilledTonalButton({ clipboard.setText(androidx.compose.ui.text.AnnotatedString(s.automationToken)) }) { Text("Copy token") }
+                            OutlinedButton({ SettingsStore.update { it.copy(automationToken = dev.awake.newToken()) } }) { Text("New token") }
+                        }
+                        Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.padding(top = 8.dp)) {
+                            Text("Status broadcasts", style = MaterialTheme.typography.bodyLarge, modifier = Modifier.weight(1f))
+                            Switch(s.stateBroadcast, { v -> SettingsStore.update { it.copy(stateBroadcast = v) } })
+                        }
+                        Row(Modifier.padding(top = 8.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                            FilledTonalButton({ clipboard.setText(androidx.compose.ui.text.AnnotatedString("dev.awake.COMMAND")) }) { Text("Copy action") }
+                            OutlinedButton({ clipboard.setText(androidx.compose.ui.text.AnnotatedString("dev.awake.STATE")) }) { Text("Copy state action") }
+                        }
+                    }
                 }
             }
         }
-    }
+    })
 }
 
 private val IslandHelp = """Shows Awake in the Essentials Island: an icon that changes with what's happening (an eye while it sees you, Zz just before the screen sleeps, a coffee cup for Caffeinate, a moon when it sleeps normally) and, expanded, buttons for Caffeinate, Eyes, Rotate and All off. While it's on, the notification has no status bar icon.
@@ -562,10 +565,11 @@ Taps without Awake's own secret are ignored, so other apps can't press Awake's b
 fun IslandGroup(s: Settings) {
     val context = LocalContext.current
     var open by remember { mutableStateOf(false) }
+    var legend by remember { mutableStateOf(false) }
     var installed by remember { mutableStateOf(dev.awake.Island.bridgeInstalled(context)) }
     LifecycleStartEffect(Unit) { installed = dev.awake.Island.bridgeInstalled(context); onStopOrDispose { } }
     val clipboard = androidx.compose.ui.platform.LocalClipboardManager.current
-    SettingsGroup("Essentials Island", listOf(
+    SettingsGroup("Essentials Island", listOfNotNull(
         {
             SwitchRow("Show in Essentials Island",
                 if (installed) "A live icon and buttons in the Island, instead of the status bar icon"
@@ -573,6 +577,7 @@ fun IslandGroup(s: Settings) {
                 s.islandEnabled, { v -> SettingsStore.update { it.copy(islandEnabled = v) }; dev.awake.AwakeService.sync(context) },
                 Icons.Rounded.Lightbulb, enabled = installed || s.islandEnabled)
         },
+        if (s.islandEnabled) {
         {
             ActionRow("Hide the notification", "Android needs Awake to have a notification while it runs. Turn off " +
                 "\"Status while in the Island\" here: Awake keeps working and only shows in the Island",
@@ -583,13 +588,32 @@ fun IslandGroup(s: Settings) {
                         .putExtra(android.provider.Settings.EXTRA_CHANNEL_ID, dev.awake.AwakeService.CH_ISLAND))
                 }
             }
-        },
+        }
+        } else null,
+        if (s.islandEnabled) {
+        {
+            Column(Modifier.padding(16.dp)) {
+                Text("Pill shows", style = MaterialTheme.typography.titleMedium)
+                Spacer(Modifier.height(8.dp))
+                ChoiceGroup(listOf(true to "Icon", false to "Icon and text"), s.islandIconOnly,
+                    { v -> SettingsStore.update { it.copy(islandIconOnly = v) } })
+                Text(if (s.islandIconOnly) "Just the icon for what's happening: an eye while it sees you, Zz before it sleeps, " +
+                        "a moon when it sleeps normally. Caffeinate's pill adds when its timer ends. Expand a pill for the details."
+                    else "The icon and a word or two, like \"Looking\" or \"Until 4:52 pm\".",
+                    style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    modifier = Modifier.padding(top = 10.dp, start = 4.dp))
+            }
+        }
+        } else null,
+        if (s.islandEnabled) {
         {
             SwitchRow("Chip background is on", "Black icons, for when Tasker Island Integration's chip option is on in " +
                 "Essentials (the light pill background). Off: white icons for the black Island",
                 s.islandChip, { v -> SettingsStore.update { it.copy(islandChip = v) } }, Icons.Rounded.Contrast,
                 enabled = s.islandEnabled)
-        },
+        }
+        } else null,
+        if (s.islandEnabled) {
         {
             Column(Modifier.padding(16.dp)) {
                 Text("Caffeinate pill", style = MaterialTheme.typography.titleMedium)
@@ -603,28 +627,38 @@ fun IslandGroup(s: Settings) {
                     }, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant,
                     modifier = Modifier.padding(top = 10.dp, start = 4.dp))
             }
+        }
+        } else null,
+        {
+            Column {
+                ActionRow("Icons and what they mean", "The icon shows why the screen is on, in the status bar and the Island",
+                    Icons.Rounded.Interests, { ExpandArrow(legend) }) { legend = !legend }
+                Expanding(legend) { StatusIconLegend() }
+            }
         },
         {
-            ActionRow("How to set it up", "Install, approve in Essentials, token, and making the buttons work",
-                Icons.Rounded.Help, { Icon(if (open) Icons.Rounded.ExpandLess else Icons.Rounded.ExpandMore, null) }) { open = !open }
-        },
-    ))
-    if (open) {
-        Surface(color = MaterialTheme.colorScheme.surfaceContainerHigh, shape = RoundedCornerShape(24.dp),
-            modifier = Modifier.padding(horizontal = 16.dp).padding(top = 2.dp).fillMaxWidth()) {
-            Column(Modifier.padding(16.dp)) {
-                Text(IslandHelp, style = MaterialTheme.typography.bodyMedium)
-                var token by remember { mutableStateOf(s.islandToken) }
-                OutlinedTextField(token, { token = it.trim(); SettingsStore.update { st -> st.copy(islandToken = token) } },
-                    label = { Text("Tasker Island Integration token") }, singleLine = true,
-                    modifier = Modifier.fillMaxWidth().padding(top = 12.dp))
-                Row(Modifier.padding(top = 8.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    FilledTonalButton({ clipboard.setText(androidx.compose.ui.text.AnnotatedString("dev.awake.ISLAND_TAP")) }) { Text("Copy tap action") }
-                    OutlinedButton({ clipboard.setText(androidx.compose.ui.text.AnnotatedString(dev.awake.Island.TAPPED)) }) { Text("Copy TAPPED") }
+            Column {
+                ActionRow("How to set it up", "Install, approve in Essentials, token, and making the buttons work",
+                    Icons.Rounded.Help, { ExpandArrow(open) }) { open = !open }
+                Expanding(open) {
+                Surface(color = MaterialTheme.colorScheme.surfaceContainerHigh, shape = RoundedCornerShape(24.dp),
+                    modifier = Modifier.padding(horizontal = 16.dp).padding(top = 2.dp).fillMaxWidth()) {
+                    Column(Modifier.padding(16.dp)) {
+                        Text(IslandHelp, style = MaterialTheme.typography.bodyMedium)
+                        var token by remember { mutableStateOf(s.islandToken) }
+                        OutlinedTextField(token, { token = it.trim(); SettingsStore.update { st -> st.copy(islandToken = token) } },
+                            label = { Text("Tasker Island Integration token") }, singleLine = true,
+                            modifier = Modifier.fillMaxWidth().padding(top = 12.dp))
+                        Row(Modifier.padding(top = 8.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                            FilledTonalButton({ clipboard.setText(androidx.compose.ui.text.AnnotatedString("dev.awake.ISLAND_TAP")) }) { Text("Copy tap action") }
+                            OutlinedButton({ clipboard.setText(androidx.compose.ui.text.AnnotatedString(dev.awake.Island.TAPPED)) }) { Text("Copy TAPPED") }
+                        }
+                    }
+                }
                 }
             }
-        }
-    }
+        },
+    ))
 }
 
 /** Save every setting to a file, and load it back (after reinstalling, or on a new phone). */
@@ -757,4 +791,66 @@ fun BackupGroup() {
             }
         },
     ))
+}
+
+
+/** Every status icon, highest priority first (the first that applies is shown). Kept in step with AwakeService.stateIcon. */
+private val StatusIcons = listOf(
+    Triple(dev.awake.R.drawable.ic_coffee, "Caffeinate on", "You turned on the keep-on button. Everything else rests"),
+    Triple(dev.awake.R.drawable.ic_snooze, "About to sleep", "Dimming: touch the screen or look at it to keep it on"),
+    Triple(dev.awake.R.drawable.ic_sleep, "Sleeps normally", "Nothing is keeping the screen on"),
+    Triple(dev.awake.R.drawable.ic_apps, "App rule", "The app in front has a keep-on rule"),
+    Triple(dev.awake.R.drawable.ic_schedule, "Schedule", "A schedule is keeping the screen on"),
+    Triple(dev.awake.R.drawable.ic_eye, "Looking", "The camera sees you, or just did"),
+    Triple(dev.awake.R.drawable.ic_touch, "Touching", "You touched the screen recently"),
+    Triple(dev.awake.R.drawable.ic_hand, "In your hand", "It moves like it's held (also when too dark for the camera)"),
+    Triple(dev.awake.R.drawable.ic_angle, "Angle", "Tilted within your angle range"),
+    Triple(dev.awake.R.drawable.ic_bolt, "Charging", "Plugged in, with keep on while charging on"),
+    Triple(dev.awake.R.drawable.ic_awake, "Anything else", "Another reason, such as the inner screen unfolded"),
+)
+
+@Composable
+fun StatusIconLegend() {
+    Surface(color = MaterialTheme.colorScheme.surfaceContainerHigh, shape = RoundedCornerShape(24.dp),
+        modifier = Modifier.padding(horizontal = 16.dp).padding(top = 2.dp).fillMaxWidth()) {
+        Column(Modifier.padding(vertical = 8.dp)) {
+            StatusIcons.forEach { (res, title, desc) ->
+                Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(16.dp),
+                    modifier = Modifier.padding(horizontal = 16.dp, vertical = 8.dp)) {
+                    // Drawn as on the Island: a white icon on a black pill.
+                    Surface(color = androidx.compose.ui.graphics.Color.Black, shape = RoundedCornerShape(50),
+                        modifier = Modifier.size(width = 52.dp, height = 36.dp)) {
+                        Box(contentAlignment = Alignment.Center) {
+                            Icon(androidx.compose.ui.res.painterResource(res), null, tint = androidx.compose.ui.graphics.Color.White,
+                                modifier = Modifier.size(22.dp))
+                        }
+                    }
+                    Column(Modifier.weight(1f)) {
+                        Text(title, style = MaterialTheme.typography.titleSmall)
+                        Text(desc, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                    }
+                }
+            }
+            Text("When several apply, the highest in this list wins.", style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.padding(horizontal = 16.dp, vertical = 8.dp))
+        }
+    }
+}
+
+
+/** The arrow on a row that opens a panel: turns over as it opens. */
+@Composable
+fun ExpandArrow(open: Boolean) {
+    val turn by androidx.compose.animation.core.animateFloatAsState(if (open) 180f else 0f, label = "arrow")
+    Icon(Icons.Rounded.ExpandMore, null, modifier = Modifier.graphicsLayer { rotationZ = turn })
+}
+
+/** A panel that slides open below its row (and closed again). */
+@Composable
+fun Expanding(open: Boolean, content: @Composable () -> Unit) {
+    androidx.compose.animation.AnimatedVisibility(open,
+        enter = androidx.compose.animation.expandVertically() + androidx.compose.animation.fadeIn(),
+        exit = androidx.compose.animation.shrinkVertically() + androidx.compose.animation.fadeOut()) {
+        Box(Modifier.padding(bottom = 12.dp)) { content() }
+    }
 }

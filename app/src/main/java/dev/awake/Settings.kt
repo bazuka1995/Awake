@@ -110,6 +110,8 @@ data class Settings(
     val islandCaffeinate: IslandCaffeinate = IslandCaffeinate.WHILE_ON,
     /** Essentials draws Awake's pills on a light chip (its per-app setting): send black icons to match its black text. */
     val islandChip: Boolean = false,
+    /** Island pills show just the icon for what's happening (Caffeinate's adds its end time). Off: icon and text. */
+    val islandIconOnly: Boolean = true,
     /** Caffeinate ends (with its timer) when the screen is turned off. */
     val caffeinateOffWithScreen: Boolean = true,
     /** Falling asleep also ends Caffeinate; otherwise it only pauses playback and the screen stays on. */
@@ -232,6 +234,7 @@ object SettingsStore {
             notifLiveUpdate = sp.getBoolean("notifLiveUpdate", d.notifLiveUpdate),
             islandEnabled = sp.getBoolean("islandEnabled", d.islandEnabled),
             islandChip = sp.getBoolean("islandChip", d.islandChip),
+            islandIconOnly = sp.getBoolean("islandIconOnly", d.islandIconOnly),
             islandCaffeinate = IslandCaffeinate.entries.firstOrNull { it.name == sp.getString("islandCaffeinate", null) } ?: d.islandCaffeinate,
             cloudBackup = sp.getBoolean("cloudBackup", d.cloudBackup),
             driveAccount = sp.getString("driveAccount", null) ?: d.driveAccount,
@@ -299,6 +302,7 @@ object SettingsStore {
             .putBoolean("notifLiveUpdate", s.notifLiveUpdate)
             .putBoolean("islandEnabled", s.islandEnabled)
             .putBoolean("islandChip", s.islandChip)
+            .putBoolean("islandIconOnly", s.islandIconOnly)
             .putString("islandCaffeinate", s.islandCaffeinate.name)
             .putBoolean("cloudBackup", s.cloudBackup)
             .putString("driveAccount", s.driveAccount)

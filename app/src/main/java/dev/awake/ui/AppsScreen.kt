@@ -117,7 +117,7 @@ fun AppsScreen(s: Settings, status: Status, perms: Perms) = Page("Apps", status,
     })
 
     // ----- Presets -----
-    SettingsGroup("Presets", buildList {
+    if (s.appRulesOn) SettingsGroup("Presets", buildList {
         s.presets.forEach { p ->
             add {
                 Surface(onClick = { editingPreset = p.id }, color = Color.Transparent) {
@@ -168,7 +168,7 @@ fun AppsScreen(s: Settings, status: Status, perms: Perms) = Page("Apps", status,
 
     // ----- Single apps -----
     val rules = s.appRules.entries.sortedBy { labelOf(context, it.key).lowercase() }
-    SettingsGroup("Single apps", buildList {
+    if (s.appRulesOn) SettingsGroup("Single apps", buildList {
         rules.forEach { (pkg, rule) ->
             add {
                 Surface(onClick = { editingApp = pkg }, color = Color.Transparent) {

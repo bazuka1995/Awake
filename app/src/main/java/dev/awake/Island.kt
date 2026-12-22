@@ -46,7 +46,7 @@ object Island {
     fun showCaffeinate(context: Context, c: Caffeinate?) {
         val s = SettingsStore.value
         if (!s.islandEnabled) return
-        val key = c?.let { listOf(it, s.islandToken, s.islandSecret, s.islandChip) }
+        val key = c?.let { listOf(it, s.islandToken, s.islandSecret, s.islandChip, s.islandIconOnly) }
         if (key == lastCaf) return
         lastCaf = key
         if (c == null) { send(context, JSONObject().put("action", "remove").put("kind", "item").put("key", KEY_CAF)); return }
@@ -57,7 +57,11 @@ object Island {
             .put("kind", "item")
             .put("key", KEY_CAF)
             .put("icon_b64", icon(context, R.drawable.ic_coffee, s.islandChip))
-            .put("text", if (!c.on) "Off" else c.until?.let { "Until $it" } ?: "On")
+            .apply {
+                // Icon only: the cup says it all, except when it ends (a timer shows its end time).
+                val text = if (s.islandIconOnly) c.until.takeIf { c.on } else if (!c.on) "Off" else c.until?.let { "Until $it" } ?: "On"
+                text?.let { put("text", it) }
+            }
             .put("tone", "none")
             .put("data", s.islandSecret)
             .put("exp_title", "Caffeinate")
@@ -70,7 +74,7 @@ object Island {
     fun show(context: Context, c: Content) {
         val s = SettingsStore.value
         if (!s.islandEnabled) return
-        val key = listOf(c, s.islandToken, s.islandSecret, s.islandChip)
+        val key = listOf(c, s.islandToken, s.islandSecret, s.islandChip, s.islandIconOnly)
         if (key == lastSent) return
         lastSent = key
         val buttons = JSONArray()
@@ -82,7 +86,7 @@ object Island {
             .put("kind", "item")
             .put("key", KEY)
             .put("icon_b64", icon(context, c.icon, s.islandChip))
-            .put("text", c.text.take(32))
+            .apply { if (!s.islandIconOnly) put("text", c.text.take(32)) }
             .put("tone", "none")
             .put("data", s.islandSecret)
             .put("exp_title", c.title.take(32))

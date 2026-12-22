@@ -539,7 +539,12 @@ fun RotateScreen(s: Settings, status: Status, perms: Perms) = Page("Rotate", sta
             )
         }
     })
-    SettingsGroup("Follow face", listOf({
+    // Only matters where Follow face is used: as the rotation, unfolded, in an app rule, a preset or a schedule.
+    val usesFace = RotationMode.FACE.let { f ->
+        s.rotation == f || s.unfoldedRotation == f || s.appRules.values.any { it.rotation == f } ||
+            s.presets.any { it.rule.rotation == f } || s.schedules.any { it.changes.rotation == f }
+    }
+    if (usesFace) SettingsGroup("Follow face", listOf({
         var n by remember(s.rotationConfirmLooks) { mutableFloatStateOf(s.rotationConfirmLooks.toFloat()) }
         val looks = n.roundToInt()
         ControlRow("Checks before turning", if (looks == 1) "1 look" else "$looks looks",
@@ -558,6 +563,8 @@ fun RotateScreen(s: Settings, status: Status, perms: Perms) = Page("Rotate", sta
         SwitchRow("Swap landscape sides", "Turn on if landscape comes out upside down on your phone",
             s.swapSides, { v -> SettingsStore.update { it.copy(swapSides = v) } }, Icons.Rounded.SwapHoriz)
     }))
+    if (s.rotation != RotationMode.SYSTEM || usesFace || (s.unfoldedRotation ?: RotationMode.SYSTEM) != RotationMode.SYSTEM ||
+        s.appRules.values.any { it.rotation != null } || s.presets.any { it.rule.rotation != null })
     SettingsGroup("When you rotate yourself", listOf {
         var min by remember(s.rotationPauseMin) { mutableFloatStateOf(s.rotationPauseMin.toFloat()) }
         ControlRow("Leave it to you for", "${min.roundToInt()} min",
@@ -605,12 +612,13 @@ fun AppSettingsScreen(s: Settings, status: Status, perms: Perms) = Page("Setting
                 Icons.Rounded.BatterySaver, { granted(perms.batteryUnrestricted, perms.askBattery) }, perms.askBattery)
         },
     ))
-    SettingsGroup("Notification", listOf(
+    SettingsGroup("Notification", listOfNotNull(
         {
             SwitchRow("Always show status", "What's keeping the screen on, the app rule and rotation, with quick buttons. " +
                 "Off: only shown while something is on.",
                 s.statusNotification, { v -> SettingsStore.update { it.copy(statusNotification = v) } }, Icons.Rounded.Info)
         },
+        if (!s.islandEnabled) {
         {
             Column(Modifier.padding(16.dp)) {
                 Text("Status bar icon", style = MaterialTheme.typography.titleMedium)
@@ -622,18 +630,21 @@ fun AppSettingsScreen(s: Settings, status: Status, perms: Perms) = Page("Setting
                         NotifIcon.ALWAYS -> "The icon is always in the status bar."
                         NotifIcon.WHILE_AWAKE -> "The icon appears while something is keeping the screen on."
                         NotifIcon.NEVER -> "No icon."
-                    } + (if (s.islandEnabled) " Off while Essentials Island is on (Awake shows there instead)." else "") + " With the icon, the notification sits with your other notifications (still silent); " +
+                    } + " With the icon, the notification sits with your other notifications (still silent); " +
                         "without it, in the Silent section. Android only shows icons for notifications outside Silent.",
                     style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant,
                     modifier = Modifier.padding(top = 10.dp, start = 4.dp),
                 )
             }
-        },
+        }
+        } else null,
+        if (!s.islandEnabled && s.notifIcon != NotifIcon.NEVER) {
         {
             SwitchRow("Icon shows what's happening", "An eye while the screen is kept on, a moon while it sleeps normally",
                 s.notifStateIcon, { v -> SettingsStore.update { it.copy(notifStateIcon = v) } }, Icons.Rounded.Visibility,
                 enabled = s.notifIcon != NotifIcon.NEVER)
-        },
+        }
+        } else null,
         {
             SwitchRow("Show details", "Every reason, the app rule, rotation, face and phone angle when expanded",
                 s.notifDetails, { v -> SettingsStore.update { it.copy(notifDetails = v) } }, Icons.Rounded.Subject)
@@ -646,27 +657,31 @@ fun AppSettingsScreen(s: Settings, status: Status, perms: Perms) = Page("Setting
             SwitchRow("Show on lock screen", "Off: hidden on the lock screen",
                 s.notifOnLockScreen, { v -> SettingsStore.update { it.copy(notifOnLockScreen = v) } }, Icons.Rounded.Lock)
         },
+        if (!s.islandEnabled) {
         {
             SwitchRow("Live Update while Caffeinate is on", "Android 16+: a chip in the status bar while the keep-on button is on, " +
                 "counting down when there's a timer. Android always shows Live Updates expanded, so it's kept short then; " +
                 "the rest of the time it's an ordinary notification you can collapse. Not shown while you're in Awake itself.",
                 s.notifLiveUpdate, { v -> SettingsStore.update { it.copy(notifLiveUpdate = v) } }, Icons.Rounded.Bolt)
-        },
+        }
+        } else null,
         {
             ActionRow("More in Android settings", "Sound, vibration, bubbles and other options for this notification",
                 Icons.Rounded.OpenInNew) { perms.openNotificationSettings() }
         },
     ))
-    SettingsGroup("Caffeinate", listOf(
+    SettingsGroup("Caffeinate", listOfNotNull(
         {
             SwitchRow("Turn off with the screen", "Pressing the power button ends Caffeinate and its timer",
                 s.caffeinateOffWithScreen, { v -> SettingsStore.update { it.copy(caffeinateOffWithScreen = v) } }, Icons.Rounded.PowerSettingsNew)
         },
+        if (s.asleepMode) {
         {
             SwitchRow("Falling asleep ends it", "With Falling asleep on: closing your eyes turns Caffeinate off too. " +
                 "Off: playback still pauses but the screen stays on",
                 s.asleepEndsCaffeinate, { v -> SettingsStore.update { it.copy(asleepEndsCaffeinate = v) } }, Icons.Rounded.Bedtime)
-        },
+        }
+        } else null,
     ))
     BatteryGroup(s, status)
     IslandGroup(s)
