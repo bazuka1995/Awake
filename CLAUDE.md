@@ -1,6 +1,8 @@
 # Awake: notes for Claude
 
 - Sole developer: commit and push straight to `main` (no feature branches). Only commit or push when asked.
+  This applies to cloud sessions too: the developer has explicitly authorised pushing to `main`, even when the session
+  is set up with its own `claude/...` branch. Work on `main` and don't push that branch.
 - Version numbers come from git (see app/build.gradle.kts): code = commit count, name = last `vX.Y` tag + commits since.
 
 ## New computer? Remind the user first
