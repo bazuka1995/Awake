@@ -18,13 +18,13 @@ adb install -r out/Awake.apk || exit 1
 adb shell settings put global hide_error_dialogs 1 # Slow emulators show "isn't responding" over the app.
 adb shell appops set $P SYSTEM_ALERT_WINDOW allow
 adb shell pm grant $P android.permission.POST_NOTIFICATIONS
-adb shell svc power stayon false; adb shell settings put system screen_off_timeout 15000
+adb shell svc power stayon false; adb shell settings put system screen_off_timeout 600000 # Slow emulators take a while to draw the app.
 adb logcat -c
 adb shell input keyevent WAKEUP; adb shell wm dismiss-keyguard
 adb shell am start -W -n $P/.MainActivity
 
 AT=$(wait_text "Tap to keep the screen on") || fail "the keep-on button"
-shot 1-home; adb shell input tap $AT
+shot 1-home; adb shell settings put system screen_off_timeout 15000; adb shell input tap $AT
 AT=$(wait_text "Keeping the screen on") || fail "Caffeinate turning on"
 shot 2-on; sleep 40
 awake || fail "the screen staying on: it slept with Caffeinate on"
