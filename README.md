@@ -67,6 +67,10 @@ With "Status broadcasts" on (Settings → Advanced → Automation, off by defaul
 - Face checks use CameraX and ML Kit face detection (bundled model, works offline). The camera opens for about a second per check, then closes. Each frame is searched at four rotations, so a sideways face is still found, and the rotation that finds it tells the app which way your head points.
 - App rules use Usage access to see which app is open.
 
+## Install
+
+Open [the latest Awake.apk](https://github.com/bazuka1995/Awake/releases/latest/download/Awake.apk) on your phone, then open the downloaded file. It updates the copy you have and keeps your settings.
+
 ## Build
 
 Open the folder in Android Studio, or run `./gradlew assembleDebug`. You need JDK 17 and Android SDK 37. Install the APK from `app/build/outputs/apk/debug/`.

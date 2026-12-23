@@ -7,7 +7,8 @@ fun git(vararg args: String): String? = runCatching {
 
 // Versions come from git: the code is the number of commits (so every update installs over the last), and the name is
 // the latest release tag (vMAJOR.MINOR) plus the commits since it, e.g. v0.2 + 3 commits = 0.2.3. Tag v0.3 to start 0.3.0.
-val lastTag = git("describe", "--tags", "--abbrev=0", "--match", "v[0-9]*")
+// GitHub tags each release with its full name (v0.2.3), which isn't a starting point, so those are left out.
+val lastTag = git("describe", "--tags", "--abbrev=0", "--match", "v[0-9]*", "--exclude", "v*.*.*")
 // Without the whole history (no git, or a shallow clone such as CI's default) the numbers come out too low, and the
 // build won't install over the copy on the phone: say so.
 if (git("rev-parse", "--is-shallow-repository") != "false")
@@ -32,6 +33,15 @@ android {
         targetSdk = 37
         versionCode = appVersionCode
         versionName = appVersionName
+    }
+
+    // GitHub signs with the key from its AWAKE_KEYSTORE secret; a computer signs with its own debug key.
+    signingConfigs {
+        System.getenv("AWAKE_KEYSTORE_FILE")?.let { key ->
+            getByName("debug") {
+                storeFile = file(key); storePassword = "android"; keyAlias = "androiddebugkey"; keyPassword = "android"
+            }
+        }
     }
 
     buildTypes {

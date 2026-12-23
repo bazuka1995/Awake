@@ -1,0 +1,77 @@
+name: Build
+on:
+  push: { branches: [main] }
+  workflow_dispatch:
+permissions: { contents: read }
+concurrency: { group: build, cancel-in-progress: true }
+env:
+  # The key the phone's copy of Awake is signed with, and the one Google Drive sign-in knows. An APK signed with any
+  # other would not install over it, so it is never published.
+  KEY_SHA1: 3c58962d05272ad39076b3307c387b504e02aab3
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    outputs: { signed: "${{ steps.key.outputs.signed }}" }
+    steps:
+      - uses: actions/checkout@v4
+        with: { fetch-depth: 0 } # Version numbers are counted from the whole history.
+      - uses: actions/setup-java@v4
+        with: { distribution: temurin, java-version: 21 }
+      - uses: gradle/actions/setup-gradle@v4
+      - name: Get the signing key
+        id: key
+        env: { KEYSTORE: "${{ secrets.AWAKE_KEYSTORE }}" }
+        run: |
+          if [ -z "$KEYSTORE" ]; then
+            echo "::warning::No AWAKE_KEYSTORE secret yet, so this is only tested, not published. See CLAUDE.md."; exit 0
+          fi
+          printf %s "$KEYSTORE" | tr -d '[:space:]' | base64 -d > "$RUNNER_TEMP/awake.keystore" || { echo "::error::AWAKE_KEYSTORE isn't valid base64. Copy it again."; exit 1; }
+          echo "AWAKE_KEYSTORE_FILE=$RUNNER_TEMP/awake.keystore" >> "$GITHUB_ENV"
+          echo "signed=true" >> "$GITHUB_OUTPUT"
+      - run: ./gradlew testDebugUnitTest assembleDebug --stacktrace
+      - name: Check the signature
+        if: steps.key.outputs.signed == 'true'
+        run: |
+          GOT=$("$(ls -d "$ANDROID_HOME"/build-tools/* | sort -V | tail -1)/apksigner" verify --print-certs app/build/outputs/apk/debug/app-debug.apk | sed -n 's/.*SHA-1 digest: //p')
+          [ "$GOT" = "$KEY_SHA1" ] || { echo "::error::Signed with $GOT, but the phone's copy uses $KEY_SHA1. AWAKE_KEYSTORE is from a different computer."; exit 1; }
+      - run: mkdir out && cp app/build/outputs/apk/debug/app-debug.apk out/Awake.apk
+      - uses: actions/upload-artifact@v4
+        with: { name: build, path: out }
+  try-it:
+    needs: build
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with: { name: build, path: out }
+      - name: Allow the emulator to use KVM
+        run: |
+          echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' | sudo tee /etc/udev/rules.d/99-kvm4all.rules
+          sudo udevadm control --reload-rules && sudo udevadm trigger --name-match=kvm
+      - uses: reactivecircus/android-emulator-runner@v2
+        with:
+          api-level: 35
+          target: google_apis
+          arch: x86_64
+          profile: pixel_7
+          ram-size: 4096M
+          emulator-options: -no-window -gpu swiftshader_indirect -noaudio -no-boot-anim
+          script: bash ci/try.sh
+  release:
+    needs: [build, try-it]
+    if: needs.build.outputs.signed == 'true'
+    runs-on: ubuntu-latest
+    permissions: { contents: write }
+    steps:
+      - uses: actions/checkout@v4
+        with: { fetch-depth: 0 }
+      - uses: actions/download-artifact@v4
+        with: { name: build, path: out }
+      - name: Publish
+        env: { GH_TOKEN: "${{ github.token }}" }
+        run: |
+          # The same name as in app/build.gradle.kts: the last vX.Y tag plus the commits since.
+          TAG=$(git describe --tags --abbrev=0 --match 'v[0-9]*' --exclude 'v*.*.*'); V="$TAG.$(git rev-list --count "$TAG..HEAD")"
+          gh release view "$V" >/dev/null 2>&1 && { echo "$V is already published."; exit 0; }
+          gh release create "$V" out/Awake.apk --target "$GITHUB_SHA" --title "Awake ${V#v}" --notes "Download Awake.apk on your phone and open it to install or update."
