@@ -621,7 +621,7 @@ fun ruleDoing(st: Status): RuleDoing? {
             st.batteryGuardReason != null || st.heat?.contains("paused") == true ->
                 RuleDoing("Camera paused", "Camera checks are paused, so the screen turns with the phone", R.drawable.ic_rotate)
             st.dark -> RuleDoing("Dark", "Too dark to see you, so the screen turns with the phone", R.drawable.ic_rotate)
-            else -> RuleDoing("Looking", "It hasn't seen you lately, so the screen turns with the phone", R.drawable.ic_eye)
+            else -> RuleDoing("Searching", "It hasn't seen you lately, so the screen turns with the phone", R.drawable.ic_eye)
         }
     }
 }

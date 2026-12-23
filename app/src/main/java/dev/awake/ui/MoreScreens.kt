@@ -846,7 +846,7 @@ private val StatusIcons = listOf(
     Triple(dev.awake.R.drawable.ic_portrait, "App rule: keeping portrait", "The screen stays portrait, by the rule or because you're lying down with the phone"),
     Triple(dev.awake.R.drawable.ic_landscape, "App rule: keeping landscape", "The same, held in landscape"),
     Triple(dev.awake.R.drawable.ic_rotate, "App rule: turning with the phone", "Auto-rotate, or Follow face when the camera can't be used"),
-    Triple(dev.awake.R.drawable.ic_eye, "App rule: looking for you", "Follow face hasn't seen you lately. Turns with the phone meanwhile"),
+    Triple(dev.awake.R.drawable.ic_eye, "App rule: searching for you", "Follow face hasn't seen you lately. Turns with the phone meanwhile"),
     Triple(dev.awake.R.drawable.ic_apps, "App rule", "A keep-on rule that doesn't change rotation (or you just rotated the screen yourself)"),
     Triple(dev.awake.R.drawable.ic_schedule, "Schedule", "A schedule is keeping the screen on"),
     Triple(dev.awake.R.drawable.ic_eye, "Looking", "The camera sees you, or just did"),

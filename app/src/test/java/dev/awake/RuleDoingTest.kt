@@ -10,7 +10,7 @@ class RuleDoingTest {
     private fun text(s: Status) = ruleDoing(s)?.text
 
     @Test fun followFace() {
-        assertEquals("Looking", text(face))
+        assertEquals("Searching", text(face))
         assertEquals("Following face", text(face.copy(faceFollowed = true)))
         // Lying on your side: the phone is sideways and the screen stays the way your eyes are.
         val lying = face.copy(faceFollowed = true, eyesHold = true, phoneUpAngle = 90)
