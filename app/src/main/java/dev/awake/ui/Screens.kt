@@ -1,11 +1,19 @@
 package dev.awake.ui
 
+import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.animateColorAsState
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.slideInHorizontally
+import androidx.compose.animation.slideOutHorizontally
+import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.ScrollState
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.rounded.ArrowBack
 import androidx.compose.material.icons.outlined.Lightbulb
 import androidx.compose.material.icons.rounded.*
 import androidx.compose.material3.*
@@ -57,10 +65,11 @@ data class LiveLine(val icon: ImageVector, val text: String)
 /**
  * The scrolling page every tab uses: a big title, the overall status card, the tab's own
  * "Right now" card (what this section is seeing and deciding), then the tab's settings.
+ * With [onBack] it's a page inside a tab: a back arrow by the title, and only its settings.
  */
 @Composable
-fun Page(title: String, status: Status, live: List<LiveLine> = emptyList(), content: @Composable ColumnScope.() -> Unit) {
-    val scroll = rememberScrollState()
+fun Page(title: String, status: Status, live: List<LiveLine> = emptyList(),
+         scroll: ScrollState = rememberScrollState(), onBack: (() -> Unit)? = null, content: @Composable ColumnScope.() -> Unit) {
     // At the bottom of the page (or a page too short to scroll), bring the floating pill back.
     val pillShown = LocalPillShown.current
     val atBottom = !scroll.canScrollForward
@@ -74,12 +83,17 @@ fun Page(title: String, status: Status, live: List<LiveLine> = emptyList(), cont
             .verticalScroll(scroll)
             .padding(bottom = 120.dp), // room for the floating pill
     ) {
-        Text(
+        if (onBack != null) Row(verticalAlignment = Alignment.CenterVertically,
+            modifier = Modifier.padding(start = 12.dp, end = 16.dp, top = 24.dp, bottom = 4.dp)) {
+            IconButton(onBack) { Icon(Icons.AutoMirrored.Rounded.ArrowBack, "Back to Settings") }
+            Spacer(Modifier.width(4.dp))
+            Text(title, style = MaterialTheme.typography.headlineMedium)
+        } else Text(
             title,
             style = MaterialTheme.typography.displaySmall,
             modifier = Modifier.padding(start = 32.dp, top = 32.dp, bottom = 16.dp),
         )
-        StatusCard(status) { history = true }
+        if (onBack == null) StatusCard(status) { history = true }
         if (live.isNotEmpty()) LiveCard(live)
         content()
     }
@@ -111,6 +125,15 @@ fun LiveCard(lines: List<LiveLine>) {
 private fun Settings.effective(st: Status): Settings =
     if (st.activeScheduleIds.isEmpty()) this
     else schedules.filter { it.id in st.activeScheduleIds }.fold(this) { acc, sc -> acc.with(sc.changes) }
+
+/** A running schedule sets something this tab also sets: your switches here only count again once it ends. */
+@Composable
+private fun ScheduleNote(s: Settings, st: Status, sets: (dev.awake.Overrides) -> List<Pair<String, Any?>>) {
+    val now = s.schedules.filter { it.id in st.activeScheduleIds }
+    val what = now.flatMap { sc -> sets(sc.changes).filter { it.second != null }.map { it.first } }.distinct()
+    val names = now.filter { sc -> sets(sc.changes).any { it.second != null } }.joinToString(" and ") { "\"${it.name}\"" }
+    NoteCard(if (what.isEmpty()) "" else "Schedule $names is setting ${what.joinToString(", ")} right now. Changes to that here count once it ends.")
+}
 
 private fun eyeLines(base: Settings, st: Status): List<LiveLine> {
     if (!st.running) return emptyList()
@@ -334,6 +357,7 @@ private val TimerChoices = listOf(0 to "∞", 15 to "15m", 30 to "30m", 60 to "1
 
 @Composable
 fun EyesScreen(s: Settings, status: Status, perms: Perms) = Page("Eye presence", status, eyeLines(s, status)) {
+    ScheduleNote(s, status) { listOf("Eye presence" to it.faceMode, "Falling asleep" to it.asleepMode) }
     // The one big button, like Wakey's lightbulb.
     val colors = MaterialTheme.colorScheme
     val bg by animateColorAsState(if (s.keepOn) colors.primary else colors.surfaceContainerHighest,
@@ -377,14 +401,18 @@ fun EyesScreen(s: Settings, status: Status, perms: Perms) = Page("Eye presence",
                     else SettingsStore.update { it.copy(faceMode = false) }
                 }, Icons.Rounded.Face)
         }
-        if (s.faceMode) {
+        if (s.usesEyes) {
             add {
                 SwitchRow("Only when my eyes are open", "Lets the screen sleep if you doze off with the phone in hand",
                     s.requireEyesOpen, { v -> SettingsStore.update { it.copy(requireEyesOpen = v) } }, Icons.Rounded.RemoveRedEye)
             }
             add {
                 var grace by remember(s.faceGraceSec) { mutableFloatStateOf(s.faceGraceSec.toFloat()) }
-                ControlRow("Stay on after looking away", "${grace.roundToInt()} s", null, Icons.Rounded.Timer) {
+                ControlRow("Stay on after looking away", "${grace.roundToInt()} s",
+                    // The next check comes later than that: a sighting has to last until then.
+                    s.copy(faceGraceSec = grace.roundToInt()).faceHoldSec().takeIf { it > grace.roundToInt() }
+                        ?.let { "Really about $it s: with checks this far apart (below), it has to last until the next one" },
+                    Icons.Rounded.Timer) {
                     Slider(value = grace, onValueChange = { grace = it }, valueRange = 5f..120f, steps = 22,
                         onValueChangeFinished = { SettingsStore.update { it.copy(faceGraceSec = grace.roundToInt()) } })
                 }
@@ -397,7 +425,7 @@ fun EyesScreen(s: Settings, status: Status, perms: Perms) = Page("Eye presence",
             }
             val every = choices[idx.roundToInt()]
             // Shown without Eye presence too, so say what it's for then.
-            val others = listOfNotNull("Falling asleep".takeIf { s.asleepMode }, "Follow face rotation".takeIf { s.usesFaceRotation })
+            val others = listOfNotNull("Falling asleep".takeIf { s.usesAsleep }, "Follow face rotation".takeIf { s.usesFaceRotation })
             ControlRow("Check every", if (every < 60) "$every s" else "${every / 60} min", "Less often saves battery; more often reacts faster." +
                 when {
                     others.isNotEmpty() -> (if (s.faceMode) " Also used by " else " Used by ") + others.joinToString(" and ") + "."
@@ -408,12 +436,14 @@ fun EyesScreen(s: Settings, status: Status, perms: Perms) = Page("Eye presence",
                     onValueChangeFinished = { SettingsStore.update { it.copy(faceIntervalSec = choices[idx.roundToInt()]) } })
             }
         }
-        if (s.faceMode) {
+        if (s.usesEyes) {
             add {
                 SwitchRow("In the dark, keep on while it's in my hand",
+                    if (s.darkHandCovered) "Already covered: \"Keep on while I'm holding it\" (Hand tab) does this in any light" else
                     "When it's too dark for the camera, fall back to Hand presence: stays on while you hold it, " +
                         "sleeps once it's been still for a while",
-                    s.darkFallback, { v -> SettingsStore.update { it.copy(darkFallback = v) } }, Icons.Rounded.DarkMode)
+                    s.darkFallback, { v -> SettingsStore.update { it.copy(darkFallback = v) } }, Icons.Rounded.DarkMode,
+                    enabled = !s.darkHandCovered)
             }
         }
     })
@@ -424,7 +454,7 @@ fun EyesScreen(s: Settings, status: Status, perms: Perms) = Page("Eye presence",
             modifier = Modifier.padding(horizontal = 32.dp, vertical = 8.dp),
         )
     }
-    WarnGroup(s)
+    WarnGroup(s, perms)
     AsleepGroup(s, perms)
     SettingsGroup("Automatic", listOf {
         SwitchRow("While charging", "Keep the screen on whenever the phone is plugged in",
@@ -438,12 +468,15 @@ fun EyesScreen(s: Settings, status: Status, perms: Perms) = Page("Eye presence",
 fun HandScreen(s: Settings, status: Status) = Page("Hand presence", status, handLines(s, status)) {
     var wizard by remember { mutableStateOf(false) }
     if (wizard) CalibrationWizard(s) { wizard = false }
+    ScheduleNote(s, status) { listOf("Angle" to it.tiltMode, "Holding it" to it.heldMode) }
     SettingsGroup("Angle", buildList {
         add {
-            SwitchRow("Keep on at certain angles", "Stays on while you hold the phone, sleeps when you put it down flat",
-                s.tiltMode, { v -> SettingsStore.update { it.copy(tiltMode = v) } }, Icons.Rounded.ScreenLockRotation)
+            SwitchRow("Keep on at certain angles",
+                if (s.angleCovered) "Not needed while \"Keep on while I'm holding it\" is on: that covers every angle" else "Stays on while you hold the phone, sleeps when you put it down flat",
+                s.tiltMode, { v -> SettingsStore.update { it.copy(tiltMode = v) } }, Icons.Rounded.ScreenLockRotation,
+                enabled = !s.angleBlocked)
         }
-        if (s.tiltMode) add {
+        if (s.usesAngle && !s.angleCovered) add {
             var range by remember(s.tiltMin, s.tiltMax) { mutableStateOf(s.tiltMin.toFloat()..s.tiltMax.toFloat()) }
             ControlRow(
                 "Angle range", "${range.start.roundToInt()}° – ${range.endInclusive.roundToInt()}°",
@@ -459,17 +492,21 @@ fun HandScreen(s: Settings, status: Status) = Page("Hand presence", status, hand
                 )
             }
         }
-        if (s.tiltMode) add {
+        if (s.usesAngle) add {
             SwitchRow("Not when resting on a surface",
                 "Held above you lying down and face down on a table are both 180°. A phone in your hand always " +
-                    "wobbles a little, so the angle only counts while the phone isn't perfectly still.",
+                    "wobbles a little, so the angle only counts while the phone isn't perfectly still. " +
+                    "Off: it also stays on at rest, like on a stand (this works alongside \"Keep on while I'm holding it\").",
                 s.ignoreResting, { v -> SettingsStore.update { it.copy(ignoreResting = v) } }, Icons.Rounded.TableRestaurant)
         }
     })
     SettingsGroup("In your hand", buildList {
         add {
-            SwitchRow("Keep on while I'm holding it", "At any angle, as long as it moves like it's in a hand",
-                s.heldMode, { v -> SettingsStore.update { it.copy(heldMode = v) } }, Icons.Rounded.PanTool)
+            SwitchRow("Keep on while I'm holding it",
+                if (s.heldBlocked) "Turn off \"Keep on at certain angles\" first: this one works at any angle, so your range would no longer count"
+                else "At any angle, as long as it moves like it's in a hand",
+                s.heldMode, { v -> SettingsStore.update { it.copy(heldMode = v) } }, Icons.Rounded.PanTool,
+                enabled = !s.heldBlocked)
         }
         // Other features need these too (Falling asleep only checks while the phone is in your hand), so they can show
         // with the switch above off: say what for.
@@ -522,13 +559,13 @@ fun HandScreen(s: Settings, status: Status) = Page("Hand presence", status, hand
 
 @Composable
 fun RotateScreen(s: Settings, status: Status, perms: Perms) = Page("Rotate", status, rotateLines(s, status)) {
-    NoteCard("For rotation control on the inner (unfolded) screen, allow \"Modify system settings\" in the Settings tab. " +
+    ScheduleNote(s, status) { listOf("the rotation" to it.rotation) }
+    NoteCard("For rotation control on the inner (unfolded) screen, allow \"Modify system settings\" in Settings → Permissions. " +
         "Android ignores apps' rotation requests on large screens, but still obeys the rotation lock, which Awake then sets for you.",
-        visible = (s.rotation != RotationMode.SYSTEM || (s.unfoldedRotation ?: RotationMode.SYSTEM) != RotationMode.SYSTEM) &&
-            !perms.writeSettings)
+        visible = s.controlsRotation && !perms.writeSettings)
     // Unless the status card above already says so (it shows one note at a time, so only when it's this one).
-    NoteCard("Rotation control needs \"Display over other apps\". Turn it on in the Settings tab.",
-        visible = !perms.overlay && s.rotation != RotationMode.SYSTEM && status.note != StatusNote.OVERLAY)
+    NoteCard("Rotation control needs \"Display over other apps\". Turn it on in Settings → Permissions.",
+        visible = !perms.overlay && s.controlsRotation && status.note != StatusNote.OVERLAY)
     SettingsGroup("Screen rotation", listOf {
         Column(Modifier.padding(16.dp)) {
             ChoiceGroup(
@@ -592,14 +629,101 @@ fun RotateScreen(s: Settings, status: Status, perms: Perms) = Page("Rotate", sta
 
 // ---------- App settings ----------
 
+/** The pages inside the Settings tab. */
+enum class SettingsPage(val title: String) {
+    Permissions("Permissions"), Notification("Notification and Island"), Backup("Backup"), Advanced("Advanced")
+}
+
+/** The Settings tab: an overview, and the pages it opens. [page] null is the overview. */
 @Composable
-fun AppSettingsScreen(s: Settings, status: Status, perms: Perms) = Page("Settings", status, settingsLines(s, status)) {
+fun AppSettingsScreen(s: Settings, status: Status, perms: Perms, page: SettingsPage?, open: (SettingsPage?) -> Unit) {
+    val scroll = rememberScrollState() // the overview's, kept while one of its pages is open
+    val back = { open(null) }
+    AnimatedContent(page, label = "settings page", transitionSpec = {
+        // In from the right, and back out the same way.
+        val dir = if (targetState != null) 1 else -1
+        (slideInHorizontally { dir * it / 4 } + fadeIn()) togetherWith (slideOutHorizontally { -dir * it / 4 } + fadeOut())
+    }) { p ->
+        when (p) {
+            null -> SettingsOverview(s, status, perms, scroll, open)
+            SettingsPage.Permissions -> Page(p.title, status, onBack = back) { PermissionRows(perms) }
+            SettingsPage.Notification -> Page(p.title, status, onBack = back) {
+                NotificationGroup(s, perms)
+                IslandGroup(s)
+            }
+            SettingsPage.Backup -> Page(p.title, status, onBack = back) { BackupGroup() }
+            SettingsPage.Advanced -> Page(p.title, status, onBack = back) {
+                // Only while something uses the camera: a feature, or Dim first's last look.
+                BatteryGroup(s, status, visible = s.needsCamera || (s.warnBeforeSleep && perms.camera))
+                AutomationGroup(s)
+                DiagnosticsGroup(s)
+            }
+        }
+    }
+}
+
+@Composable
+private fun SettingsOverview(s: Settings, status: Status, perms: Perms, scroll: ScrollState, open: (SettingsPage) -> Unit) =
+    Page("Settings", status, settingsLines(s, status), scroll) {
+    var history by remember { mutableStateOf(false) }
+    if (history) HistorySheet { history = false }
+    @Composable
+    fun pageRow(p: SettingsPage, summary: String, icon: ImageVector) =
+        ActionRow(p.title, summary, icon, { Icon(Icons.Rounded.ChevronRight, null) }) { open(p) }
+    val missing = listOf(perms.overlay, perms.writeSettings, perms.usageAccess, perms.camera, perms.notifications, perms.batteryUnrestricted).count { !it }
+    SettingsGroup(null, listOf(
+        { pageRow(SettingsPage.Permissions, if (missing == 0) "Everything is allowed" else "$missing not allowed", Icons.Rounded.VerifiedUser) },
+        { pageRow(SettingsPage.Notification, if (s.islandEnabled) "Showing in the Essentials Island" else "Status, icon, buttons and the Essentials Island",
+            Icons.Rounded.Notifications) },
+        { pageRow(SettingsPage.Backup, if (s.driveAccount.isEmpty()) "Google Drive, your phone's backup, or a file"
+            else "Google Drive: " + when (s.driveFrequency) {
+                dev.awake.DriveFrequency.ON_CHANGE -> "after each change"
+                dev.awake.DriveFrequency.DAILY -> "daily"
+                dev.awake.DriveFrequency.WEEKLY -> "weekly"
+            }, Icons.Rounded.Backup) },
+        { pageRow(SettingsPage.Advanced, "Battery guard, MacroDroid and Tasker, diagnostics", Icons.Rounded.Tune) },
+    ))
+    SettingsGroup("Caffeinate", listOfNotNull(
+        {
+            SwitchRow("Turn off with the screen", "Pressing the power button ends Caffeinate and its timer",
+                s.caffeinateOffWithScreen, { v -> SettingsStore.update { it.copy(caffeinateOffWithScreen = v) } }, Icons.Rounded.PowerSettingsNew)
+        },
+        if (s.usesAsleep) {
+        {
+            SwitchRow("Falling asleep ends it", "With Falling asleep on: closing your eyes turns Caffeinate off too. " +
+                "Off: playback still pauses but the screen stays on",
+                s.asleepEndsCaffeinate, { v -> SettingsStore.update { it.copy(asleepEndsCaffeinate = v) } }, Icons.Rounded.Bedtime)
+        }
+        } else null,
+    ))
+    SettingsGroup("History", listOf {
+        ActionRow("Why did my screen turn off?", "Every decision Awake made, newest first. Also opens from the status card.",
+            Icons.Rounded.History, { Icon(Icons.Rounded.ChevronRight, null) }) { history = true }
+    })
+    SettingsGroup(null, listOf {
+        ActionRow("Turn everything off", "Including app rules; your settings are kept for next time", Icons.Rounded.PowerSettingsNew) {
+            SettingsStore.update { it.allOff() }
+        }
+    })
+    val context = androidx.compose.ui.platform.LocalContext.current
+    val version = remember {
+        runCatching { context.packageManager.getPackageInfo(context.packageName, 0).versionName }.getOrNull().orEmpty()
+    }
+    Text(
+        "Tip: Quick Settings has three Awake tiles: Caffeinate, Rotation and Eye presence.\n\nAwake $version",
+        style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant,
+        modifier = Modifier.padding(horizontal = 32.dp, vertical = 16.dp),
+    )
+}
+
+@Composable
+private fun PermissionRows(perms: Perms) {
     @Composable
     fun granted(ok: Boolean, ask: () -> Unit) {
         if (ok) Icon(Icons.Rounded.CheckCircle, "Allowed", tint = MaterialTheme.colorScheme.primary)
         else FilledTonalButton(onClick = ask) { Text("Allow") }
     }
-    SettingsGroup("Permissions", listOf(
+    SettingsGroup(null, listOf(
         {
             ActionRow("Display over other apps", "Keeps the screen on reliably and controls rotation",
                 Icons.Rounded.Layers, { granted(perms.overlay, perms.askOverlay) }, perms.askOverlay)
@@ -625,11 +749,19 @@ fun AppSettingsScreen(s: Settings, status: Status, perms: Perms) = Page("Setting
                 Icons.Rounded.BatterySaver, { granted(perms.batteryUnrestricted, perms.askBattery) }, perms.askBattery)
         },
     ))
+}
+
+@Composable
+private fun NotificationGroup(s: Settings, perms: Perms) {
     SettingsGroup("Notification", listOfNotNull(
         {
-            SwitchRow("Always show status", "What's keeping the screen on, the app rule and rotation, with quick buttons. " +
+            // The Island's "Always" Caffeinate pill needs Awake running all the time anyway.
+            SwitchRow("Always show status", if (s.alwaysRunsForIsland) "Always on while the Island's Caffeinate pill is set to \"Always\" (below)"
+                else if (s.islandEnabled) "Keeps the pill in the Island all the time, with a moon when nothing is on. Off: only there while something is on."
+                else "What's keeping the screen on, the app rule and rotation, with quick buttons. " +
                 "Off: only shown while something is on.",
-                s.statusNotification, { v -> SettingsStore.update { it.copy(statusNotification = v) } }, Icons.Rounded.Info)
+                s.statusNotification || s.alwaysRunsForIsland, { v -> SettingsStore.update { it.copy(statusNotification = v) } }, Icons.Rounded.Info,
+                enabled = !s.alwaysRunsForIsland)
         },
         if (!s.islandEnabled) {
         {
@@ -642,7 +774,7 @@ fun AppSettingsScreen(s: Settings, status: Status, perms: Perms) = Page("Setting
                     when (s.notifIcon) {
                         NotifIcon.ALWAYS -> "The icon is always in the status bar."
                         NotifIcon.WHILE_AWAKE -> "The icon appears while something is keeping the screen on."
-                        NotifIcon.NEVER -> "No icon."
+                        NotifIcon.NEVER -> "No icon, except the coffee cup while Caffeinate is on."
                     } + " With the icon, the notification sits with your other notifications (still silent); " +
                         "without it, in the Silent section. Android only shows icons for notifications outside Silent.",
                     style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant,
@@ -689,34 +821,15 @@ fun AppSettingsScreen(s: Settings, status: Status, perms: Perms) = Page("Setting
                 Icons.Rounded.OpenInNew) { perms.openNotificationSettings() }
         },
     ))
-    SettingsGroup("Caffeinate", listOfNotNull(
-        {
-            SwitchRow("Turn off with the screen", "Pressing the power button ends Caffeinate and its timer",
-                s.caffeinateOffWithScreen, { v -> SettingsStore.update { it.copy(caffeinateOffWithScreen = v) } }, Icons.Rounded.PowerSettingsNew)
-        },
-        if (s.asleepMode) {
-        {
-            SwitchRow("Falling asleep ends it", "With Falling asleep on: closing your eyes turns Caffeinate off too. " +
-                "Off: playback still pauses but the screen stays on",
-                s.asleepEndsCaffeinate, { v -> SettingsStore.update { it.copy(asleepEndsCaffeinate = v) } }, Icons.Rounded.Bedtime)
-        }
-        } else null,
-    ))
-    // Only while something uses the camera: a feature, or Dim first's last look.
-    BatteryGroup(s, status, visible = s.needsCamera || (s.warnBeforeSleep && perms.camera))
-    IslandGroup(s)
-    AutomationGroup(s)
-    var history by remember { mutableStateOf(false) }
-    if (history) HistorySheet { history = false }
+}
+
+@Composable
+private fun DiagnosticsGroup(s: Settings) {
     // Re-read the size whenever the switch changes or the screen is shown again.
     // (One state for the screen's life: the effect keeps the first state it saw, so it mustn't be swapped for a new one.)
     var diagKb by remember { mutableLongStateOf(dev.awake.Diag.sizeKb()) }
     androidx.lifecycle.compose.LifecycleResumeEffect(s.diagnostics) { diagKb = dev.awake.Diag.sizeKb(); onPauseOrDispose { } }
-    SettingsGroup("History", listOfNotNull(
-        {
-            ActionRow("Why did my screen turn off?", "Every decision Awake made, newest first. Also opens from the status card.",
-                Icons.Rounded.History, { Icon(Icons.Rounded.ChevronRight, null) }) { history = true }
-        },
+    SettingsGroup("Diagnostics", listOfNotNull(
         {
             SwitchRow("Record diagnostics", "Keep a detailed log of every camera look and how the phone was turned, " +
                 "to check a test later over USB. Stays on the phone, up to 2 MB" +
@@ -731,19 +844,4 @@ fun AppSettingsScreen(s: Settings, status: Status, perms: Perms) = Page("Setting
             }
         } else null,
     ))
-    BackupGroup()
-    SettingsGroup(null, listOf {
-        ActionRow("Turn everything off", "Including app rules; your settings are kept for next time", Icons.Rounded.PowerSettingsNew) {
-            SettingsStore.update { it.allOff() }
-        }
-    })
-    val context = androidx.compose.ui.platform.LocalContext.current
-    val version = remember {
-        runCatching { context.packageManager.getPackageInfo(context.packageName, 0).versionName }.getOrNull().orEmpty()
-    }
-    Text(
-        "Tip: Quick Settings has three Awake tiles: Caffeinate, Rotation and Eye presence.\n\nAwake $version",
-        style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant,
-        modifier = Modifier.padding(horizontal = 32.dp, vertical = 16.dp),
-    )
 }

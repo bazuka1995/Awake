@@ -146,9 +146,10 @@ fun HistorySheet(onDismiss: () -> Unit) {
 // ===================== Eye presence extras =====================
 
 @Composable
-fun WarnGroup(s: Settings) = SettingsGroup("Before sleeping", buildList {
+fun WarnGroup(s: Settings, perms: Perms) = SettingsGroup("Before sleeping", buildList {
     add {
-        SwitchRow("Dim first", "When nothing is keeping it on any more, dim for a moment before the screen goes off. " +
+        SwitchRow("Dim first", if (s.warnBeforeSleep && !perms.overlay) "Can't dim yet: allow \"Display over other apps\" in Settings → Permissions"
+            else "When nothing is keeping it on any more, dim for a moment before the screen goes off. " +
             "Touch it or look at it to keep it on. If the camera is allowed, it looks for you once first and only dims if it doesn't see you.",
             s.warnBeforeSleep, { v -> SettingsStore.update { it.copy(warnBeforeSleep = v) } }, Icons.Rounded.BrightnessLow)
     }
@@ -173,10 +174,13 @@ fun AsleepGroup(s: Settings, perms: Perms) = SettingsGroup("Falling asleep", bui
                 else SettingsStore.update { it.copy(asleepMode = false) }
             }, Icons.Rounded.Hotel)
     }
-    if (s.asleepMode) add {
+    if (s.usesAsleep) add {
         var sec by remember(s.asleepSec) { mutableFloatStateOf(s.asleepSec.toFloat()) }
         ControlRow("Eyes closed for", secText(sec.roundToInt()),
-            "Shorter reacts sooner, but may pause during a long blink or when you look down", Icons.Rounded.HourglassBottom) {
+            (s.copy(asleepSec = sec.roundToInt()).asleepAfterSec.takeIf { it > sec.roundToInt() }
+                ?.let { "Really at least ${secText(it)}: \"Check every\" (above) is longer than this, and it takes two checks. " } ?: "") +
+            "Shorter reacts sooner, but may pause during a long blink or when you look down. Videos keep the screen on until then. " +
+                "With music the screen can go off first, and then the music plays on." + if (s.asleepMode) "" else " Used by a schedule.", Icons.Rounded.HourglassBottom) {
             Slider(value = sec, onValueChange = { sec = (it / 15).roundToInt() * 15f }, valueRange = 15f..300f, steps = 18,
                 onValueChangeFinished = { SettingsStore.update { it.copy(asleepSec = sec.roundToInt()) } })
         }
@@ -285,7 +289,7 @@ private fun TriggerEditor(label: String, t: Trigger, allowAsleep: Boolean, onCha
                 Slider(value = off, onValueChange = { off = (it / 15).roundToInt() * 15f }, valueRange = -120f..120f, steps = 15,
                     onValueChangeFinished = { onChange(t.copy(minutes = off.roundToInt())) })
             }
-            TriggerKind.ASLEEP -> Hint("Ends when Falling asleep sees your eyes stay closed (turn that on in Eyes). " +
+            TriggerKind.ASLEEP -> Hint("Ends when Falling asleep sees your eyes stay closed (this schedule turns that on). " +
                 "If you don't fall asleep, it ends after 16 hours.")
         }
     }
@@ -302,17 +306,18 @@ private fun TriggerEditor(label: String, t: Trigger, allowAsleep: Boolean, onCha
 
 /** On, off, or leave it as it is. */
 @Composable
-private fun TriRow(label: String, v: Boolean?, onChange: (Boolean?) -> Unit) {
+private fun TriRow(label: String, v: Boolean?, locked: String? = null, onChange: (Boolean?) -> Unit) {
     Column(Modifier.padding(vertical = 6.dp)) {
         Text(label, style = MaterialTheme.typography.bodyLarge)
         Spacer(Modifier.height(4.dp))
-        ChoiceGroup(listOf(null to "As set", true to "On", false to "Off"), v, onChange)
+        ChoiceGroup(listOf(null to "As set", true to "On", false to "Off"), v, onChange, enabled = locked == null)
+        if (locked != null) Hint(locked)
     }
 }
 
 @Composable
 internal fun ScheduleSheet(initial: Schedule, s: Settings, perms: Perms, onDismiss: () -> Unit) {
-    var sc by remember { mutableStateOf(initial) }
+    var sc by remember { mutableStateOf(initial.settled()) }
     val isNew = s.schedules.none { it.id == initial.id }
     val usesSun = listOf(sc.start, sc.end).any { it.kind == TriggerKind.SUNRISE || it.kind == TriggerKind.SUNSET }
     ModalBottomSheet(onDismissRequest = onDismiss, sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)) {
@@ -321,7 +326,7 @@ internal fun ScheduleSheet(initial: Schedule, s: Settings, perms: Perms, onDismi
             Spacer(Modifier.height(12.dp))
             OutlinedTextField(sc.name, { sc = sc.copy(name = it) }, label = { Text("Name") }, singleLine = true, modifier = Modifier.fillMaxWidth())
             TriggerEditor("Starts", sc.start, allowAsleep = false) { sc = sc.copy(start = it) }
-            TriggerEditor("Ends", sc.end, allowAsleep = true) { sc = sc.copy(end = it) }
+            TriggerEditor("Ends", sc.end, allowAsleep = true) { sc = sc.copy(end = it).settled() }
             if (usesSun) LocationRow(s)
             Text("Days it starts", style = MaterialTheme.typography.titleMedium, modifier = Modifier.padding(top = 8.dp))
             Row(Modifier.fillMaxWidth().padding(top = 8.dp), horizontalArrangement = Arrangement.SpaceBetween) {
@@ -336,10 +341,14 @@ internal fun ScheduleSheet(initial: Schedule, s: Settings, perms: Perms, onDismi
             Text("While it's on", style = MaterialTheme.typography.titleMedium, modifier = Modifier.padding(top = 16.dp))
             val c = sc.changes
             TriRow("Keep the screen on", c.keepOn) { sc = sc.copy(changes = c.copy(keepOn = it)) }
-            TriRow("Eye presence", c.faceMode) { sc = sc.copy(changes = c.copy(faceMode = it)) }
-            TriRow("Pause when I fall asleep", c.asleepMode) { sc = sc.copy(changes = c.copy(asleepMode = it)) }
-            TriRow("Keep on while in my hand", c.heldMode) { sc = sc.copy(changes = c.copy(heldMode = it)) }
-            TriRow("Keep on at certain angles", c.tiltMode) { sc = sc.copy(changes = c.copy(tiltMode = it)) }
+            // Kept on anyway: what else would keep it on makes no difference meanwhile (your choices are remembered).
+            val covered = if (c.keepOn == true) "Not needed: the schedule keeps the screen on by itself" else null
+            TriRow("Eye presence", c.faceMode, covered) { sc = sc.copy(changes = c.copy(faceMode = it)) }
+            TriRow("Pause when I fall asleep", c.asleepMode,
+                if (sc.end.kind == TriggerKind.ASLEEP) "On, because this schedule ends when you fall asleep" else null) { sc = sc.copy(changes = c.copy(asleepMode = it)) }
+            TriRow("Keep on while in my hand", c.heldMode, covered) { sc = sc.copy(changes = c.copy(heldMode = it)) }
+            TriRow("Keep on at certain angles", c.tiltMode, covered ?: if ((c.heldMode ?: s.heldMode) && s.ignoreResting)
+                "Not needed: \"Keep on while in my hand\" is on then, and covers every angle" else null) { sc = sc.copy(changes = c.copy(tiltMode = it)) }
             Column(Modifier.padding(vertical = 6.dp)) {
                 Text("Rotation", style = MaterialTheme.typography.bodyLarge)
                 Spacer(Modifier.height(4.dp))
@@ -497,7 +506,7 @@ fun CalibrationWizard(s: Settings, onDismiss: () -> Unit) {
             when {
                 done -> Button({
                     SettingsStore.update {
-                        it.copy(customMotionThreshold = threshold, ignoreResting = true,
+                        it.copy(customMotionThreshold = threshold,
                             tiltMax = if (lyingTilt != null) maxOf(it.tiltMax, minOf(180, lyingTilt + 5)) else it.tiltMax)
                     }
                     onDismiss()
@@ -589,6 +598,7 @@ fun IslandGroup(s: Settings) {
         {
             SwitchRow("Show in Essentials Island",
                 if (installed) "A live icon and buttons in the Island, instead of the status bar icon"
+                else if (s.islandEnabled) "Tasker Island Integration isn't installed, so Awake shows nowhere: install it, or turn this off to get the notification back"
                 else "Needs Tasker Island Integration (see How to set it up)",
                 s.islandEnabled, { v -> SettingsStore.update { it.copy(islandEnabled = v) }; dev.awake.AwakeService.sync(context) },
                 Icons.Rounded.Lightbulb, enabled = installed || s.islandEnabled)
@@ -709,7 +719,7 @@ fun BackupGroup() {
             if (ok) {
                 EventLog.add(LogKind.INFO, "Settings restored from a backup")
                 dev.awake.AwakeService.sync(context)
-                toast("Settings restored. Permissions aren't part of a backup: allow them again above if asked.")
+                toast("Settings restored. Permissions aren't part of a backup: allow them again in Settings → Permissions.")
             } else toast("That file isn't an Awake settings backup")
         }
     }

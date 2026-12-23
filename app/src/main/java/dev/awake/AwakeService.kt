@@ -468,8 +468,7 @@ class AwakeService : LifecycleService() {
     }
 
     /** How long a sighting keeps "Looking": the grace time, or long enough to reach the next look (twice as far apart while warm). */
-    private fun graceMsNow(): Long =
-        maxOf(settings.faceGraceSec, settings.faceIntervalSec * (if (heatLevel == 1) 2 else 1) + 6) * 1000L
+    private fun graceMsNow(): Long = settings.faceHoldSec(warm = heatLevel == 1) * 1000L
 
     /** Which way is down when the phone is upright enough for gravity to say (null lying flat, e.g. held above you). */
     private fun uprightGravityAngle(): Int? {

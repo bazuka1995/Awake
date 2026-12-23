@@ -33,7 +33,7 @@ fun SchedulesScreen(s: Settings, status: Status, perms: Perms) = Page("Schedules
     Reveal(s.schedulesOn) {
         Column {
             s.schedules.forEach { sc ->
-                ScheduleFlow(sc, active = sc.id in status.activeScheduleIds, masterOn = s.schedulesOn, perms) { editing = sc }
+                ScheduleFlow(sc, active = sc.id in status.activeScheduleIds, masterOn = s.schedulesOn, noSleep = sc.cannotSeeSleep(s), perms) { editing = sc }
             }
         }
     }
@@ -57,7 +57,7 @@ private fun triggerIcon(kind: TriggerKind): ImageVector = when (kind) {
 }
 
 @Composable
-private fun ScheduleFlow(sc: Schedule, active: Boolean, masterOn: Boolean, perms: Perms, onEdit: () -> Unit) {
+private fun ScheduleFlow(sc: Schedule, active: Boolean, masterOn: Boolean, noSleep: Boolean, perms: Perms, onEdit: () -> Unit) {
     val colors = MaterialTheme.colorScheme
     Surface(
         onClick = onEdit,
@@ -91,6 +91,8 @@ private fun ScheduleFlow(sc: Schedule, active: Boolean, masterOn: Boolean, perms
             if (changes.isEmpty()) FlowStep(Icons.Rounded.Tune, "Changes", "Nothing yet: tap to choose", line = true)
             changes.forEachIndexed { i, (icon, text) -> FlowStep(icon, if (i == 0) "Changes" else null, text, line = true) }
             FlowStep(triggerIcon(sc.end.kind), "Ends", Scheduler.describe(sc.end).replaceFirstChar { it.uppercase() } + ", then back to your own settings", line = false)
+            if (noSleep) Text("Falling asleep is off, so this runs for 16 hours. Open it and save to turn that on.",
+                style = MaterialTheme.typography.bodyMedium, color = colors.error, modifier = Modifier.padding(top = 12.dp))
         }
     }
 }

@@ -112,7 +112,7 @@ fun AppsScreen(s: Settings, status: Status, perms: Perms) = Page("Apps", status,
     }
 
     // Unless the status card above already says so (it shows one note at a time, so only when it's this one).
-    NoteCard("App rules need \"Usage access\" to know which app is open. Tap Allow in the Settings tab.",
+    NoteCard("App rules need \"Usage access\" to know which app is open. Allow it in Settings → Permissions.",
         visible = s.appRulesOn && !perms.usageAccess && status.note != StatusNote.USAGE)
     SettingsGroup(null, listOf {
         SwitchRow("App rules", "While one of these apps is open, its rule wins. Leaving the app puts things back.",
@@ -219,7 +219,7 @@ fun AppsScreen(s: Settings, status: Status, perms: Perms) = Page("Apps", status,
     editingPreset?.let { id ->
         val p = s.presets.firstOrNull { it.id == id }
         if (p == null) editingPreset = null
-        else PresetSheet(p, onSave = { np -> save(np.rule, p.rule) { SettingsStore.setPreset(np) } },
+        else PresetSheet(p, s, onSave = { np -> save(np.rule, p.rule) { SettingsStore.setPreset(np) } },
             onDelete = { SettingsStore.removePreset(id); editingPreset = null }, onDismiss = { editingPreset = null })
     }
     if (pickingSingle) {
@@ -244,8 +244,10 @@ fun AppsScreen(s: Settings, status: Status, perms: Perms) = Page("Apps", status,
 private fun RuleEditor(rule: AppRule, onChange: (AppRule) -> Unit) {
     Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
         Text("Rotation", style = MaterialTheme.typography.titleSmall)
-        val options = listOf<Pair<RotationMode?, String>>(
-            null to "Default", RotationMode.AUTO to "Auto", RotationMode.PORTRAIT to "Portrait", RotationMode.FACE to "Face",
+        // The notification's Rotate button can also set a rule to System: shown then, so something is picked.
+        val options = listOfNotNull<Pair<RotationMode?, String>>(
+            null to "Default", (RotationMode.SYSTEM to "System").takeIf { rule.rotation == RotationMode.SYSTEM },
+            RotationMode.AUTO to "Auto", RotationMode.PORTRAIT to "Portrait", RotationMode.FACE to "Face",
         )
         ChoiceGroup(options, rule.rotation, { onChange(rule.copy(rotation = it)) })
         Text(
@@ -274,7 +276,7 @@ private fun RuleEditor(rule: AppRule, onChange: (AppRule) -> Unit) {
 }
 
 @Composable
-private fun PresetSheet(p: Preset, onSave: (Preset) -> Unit, onDelete: () -> Unit, onDismiss: () -> Unit) {
+private fun PresetSheet(p: Preset, s: Settings, onSave: (Preset) -> Unit, onDelete: () -> Unit, onDismiss: () -> Unit) {
     val context = LocalContext.current
     var name by remember(p.id) { mutableStateOf(p.name) }
     var adding by remember { mutableStateOf(false) }
@@ -293,7 +295,13 @@ private fun PresetSheet(p: Preset, onSave: (Preset) -> Unit, onDelete: () -> Uni
             p.apps.sortedBy { labelOf(context, it).lowercase() }.forEach { pkg ->
                 Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(16.dp)) {
                     AppIcon(pkg, 36)
-                    Text(labelOf(context, pkg), style = MaterialTheme.typography.bodyLarge, modifier = Modifier.weight(1f))
+                    Column(Modifier.weight(1f)) {
+                        Text(labelOf(context, pkg), style = MaterialTheme.typography.bodyLarge)
+                        // One rule per app: its own, else the first preset it's in.
+                        val other = if (pkg in s.appRules) "its own rule" else s.presets.firstOrNull { pkg in it.apps }?.takeIf { it.id != p.id }?.name
+                        if (other != null) Text("Uses $other instead", style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.error)
+                    }
                     IconButton(onClick = { onSave(p.copy(apps = p.apps - pkg)) }) { Icon(Icons.Rounded.Close, "Remove") }
                 }
             }

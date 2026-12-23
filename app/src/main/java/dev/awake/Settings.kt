@@ -19,12 +19,12 @@ enum class RotationMode(val label: String) {
     FACE("Follow face"),
 }
 
-/** What Awake does while one app is in front. [rotation] null = use the default from the Rotate tab. */
 /** When the status notification shows its icon in the status bar. */
 enum class DriveFrequency(val label: String) { ON_CHANGE("On change"), DAILY("Daily"), WEEKLY("Weekly") }
 enum class IslandCaffeinate(val label: String) { OFF("Off"), WHILE_ON("While on"), ALWAYS("Always") }
 enum class NotifIcon(val label: String) { ALWAYS("Always"), WHILE_AWAKE("While on"), NEVER("Never") }
 
+/** What Awake does while one app is in front. [rotation] null = use the default from the Rotate tab. */
 data class AppRule(val rotation: RotationMode? = null, val keepOn: Boolean = false)
 
 /** One rule shared by a group of apps, e.g. all video apps. An app's own rule overrides its preset. */
@@ -87,8 +87,6 @@ data class Settings(
     /** Keep a status notification up even when nothing is switched on. */
     val statusNotification: Boolean = true,
     val notifIcon: NotifIcon = NotifIcon.WHILE_AWAKE,
-    /** Higher priority: sits at the top of the shade instead of in "Silent". Never makes a sound. */
-    val notifHighPriority: Boolean = false,
     /** Status bar icon changes with what is happening (eye = kept on, moon = sleeps normally). */
     val notifStateIcon: Boolean = true,
     val notifDetails: Boolean = true,
@@ -153,7 +151,8 @@ data class Settings(
         rotation != RotationMode.SYSTEM || (appRulesOn && anyRules) || statusNotification ||
         unfoldedKeepOn || unfoldedRotation != null || (schedulesOn && schedules.any { it.enabled }) ||
         // The Island's "Always" Caffeinate pill is there to start Caffeinate, so it stays while nothing else is on.
-        (islandEnabled && islandCaffeinate == IslandCaffeinate.ALWAYS)
+        alwaysRunsForIsland
+    val alwaysRunsForIsland get() = islandEnabled && islandCaffeinate == IslandCaffeinate.ALWAYS
     val needsCamera get() = faceMode || asleepMode || rotation == RotationMode.FACE || unfoldedRotation == RotationMode.FACE ||
         liveRules.any { it.rotation == RotationMode.FACE } || liveChanges.any { it.usesCamera }
 
@@ -181,6 +180,31 @@ data class Settings(
     /** Something pocket detection can stop: an automatic reason to stay on, or the camera. */
     val pocketMatters get() = whileCharging || unfoldedKeepOn || tiltMode || heldMode || needsCamera ||
         liveChanges.any { it.tiltMode == true || it.heldMode == true }
+
+    // Features in use, by your own switch or by a schedule that turns them on: their settings show for either.
+    val usesEyes get() = faceMode || liveChanges.any { it.faceMode == true }
+    val usesAsleep get() = asleepMode || liveChanges.any { it.asleepMode == true }
+    val usesAngle get() = tiltMode || liveChanges.any { it.tiltMode == true }
+
+    // Settings that cover or contradict each other. The screens switch one off while the other is on; the service needs
+    // no rule for them (every reason to stay on simply adds up), so a schedule or a macro can't get stuck on this.
+    /** "Holding it" already keeps it on at every angle, unless a schedule switches that off for a while. */
+    val darkHandCovered get() = heldMode && liveChanges.none { it.heldMode == false }
+    /** The angle adds nothing then, except for a phone at rest (on a stand) with [ignoreResting] off. */
+    val angleCovered get() = darkHandCovered && ignoreResting
+    /** The angle can't be switched on (switching it off always works). */
+    val angleBlocked get() = angleCovered && !tiltMode
+    /** "At any angle" would undo the angle range: it can't be switched on while the angle limits it. */
+    val heldBlocked get() = tiltMode && ignoreResting && !heldMode
+
+    /**
+     * How long a sighting keeps the screen on: the grace time, or long enough to reach the next check when those are
+     * further apart (twice as far while the phone is [warm]).
+     */
+    fun faceHoldSec(warm: Boolean = false) = maxOf(faceGraceSec, faceIntervalSec * (if (warm) 2 else 1) + 6)
+
+    /** How long closed eyes take to count as asleep: it needs two checks in a row, so at least the time between them. */
+    val asleepAfterSec get() = maxOf(asleepSec, faceIntervalSec)
 
     /** These settings with a schedule's changes applied on top. */
     fun with(o: Overrides) = copy(
@@ -261,7 +285,6 @@ object SettingsStore {
             appRulesOn = b("appRulesOn", d.appRulesOn),
             statusNotification = b("statusNotification", d.statusNotification),
             notifIcon = NotifIcon.entries.firstOrNull { it.name == str("notifIcon") } ?: d.notifIcon,
-            notifHighPriority = b("notifHighPriority", d.notifHighPriority),
             notifStateIcon = b("notifStateIcon", d.notifStateIcon),
             notifDetails = b("notifDetails", d.notifDetails),
             notifButtons = b("notifButtons", d.notifButtons),
@@ -329,7 +352,6 @@ object SettingsStore {
             putBoolean("appRulesOn", s.appRulesOn)
             putBoolean("statusNotification", s.statusNotification)
             putString("notifIcon", s.notifIcon.name)
-            putBoolean("notifHighPriority", s.notifHighPriority)
             putBoolean("notifStateIcon", s.notifStateIcon)
             putBoolean("notifDetails", s.notifDetails)
             putBoolean("notifButtons", s.notifButtons)
@@ -507,7 +529,7 @@ val BuiltInPresets = listOf(
 /** Status-card notes that a tab also explains: the tab leaves its own out while the card shows the same one. */
 object StatusNote {
     const val OVERLAY = "Allow \"Display over other apps\" for rotation control."
-    const val USAGE = "Allow \"Usage access\" in Settings so app rules know which app is open."
+    const val USAGE = "Allow \"Usage access\" in Settings → Permissions so app rules know which app is open."
 }
 
 /** Live readings published by the service for the UI. */

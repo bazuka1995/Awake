@@ -49,7 +49,12 @@ data class Schedule(
     /** Calendar.SUNDAY..SATURDAY (1..7) the schedule may start on. */
     val days: Set<Int> = (1..7).toSet(),
     val changes: Overrides = Overrides(),
-)
+) {
+    /** Ends when you fall asleep, but nothing watches for that while it runs: it would last its full 16 hours. */
+    fun cannotSeeSleep(s: Settings) = end.kind == TriggerKind.ASLEEP && !(changes.asleepMode ?: s.asleepMode)
+    /** With Falling asleep on if it ends that way. */
+    fun settled() = if (end.kind == TriggerKind.ASLEEP) copy(changes = changes.copy(asleepMode = true)) else this
+}
 
 object ScheduleJson {
     private fun trig(t: Trigger) = JSONObject().put("k", t.kind.name).put("m", t.minutes)

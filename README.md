@@ -26,17 +26,17 @@ Each tab starts with a status card and a "Right now" card that shows what that s
   - The inner (unfolded) screen can have its own rotation, and can keep the screen on while unfolded.
 - **Apps**: per-app rules (rotation and keep-on), and presets such as "Video apps" and "Photo apps" that set many apps at once. In split screen, a rule for either app applies. An app rule that keeps the screen on is shown as the only reason, like Caffeinate.
 - **Schedules**: change settings from a time, sunrise or sunset, until a time, sunrise, sunset or until you fall asleep. Each schedule is shown as a flow: what starts it, what it changes, and what ends it. A schedule that sets Caffeinate off turns it off as it starts (you can turn it back on), and its rotation applies to the inner screen too.
-- **Settings**
+- **Settings**: opens to Permissions, Notification and Island, Backup, and Advanced (battery guard, automation, diagnostics) pages, with Caffeinate's options and the history on the first page.
   - Permissions and the status notification. Its status bar icon can show always, while the screen is kept on, or never; while Caffeinate is on it is a coffee cup. While Caffeinate is on the notification says "Caffeinate" (or "Caffeinate timer, until 4:52 pm") and tapping it turns Caffeinate off; its buttons are No limit, 30 min and 1 hour (a tap restarts the countdown from now; the running one has a tick), and it can show as an Android 16 Live Update: a status bar chip that counts down the timer. Tapping a notification button closes the shade. Android always shows a Live Update expanded, with outlined buttons; without it the notification sorts below other apps' notifications so it starts shrunk (Android expands only the top one), and its buttons are plain text.
   - *Icon shows what's happening*: the status bar icon changes with the reason: an eye while it sees you, a finger while you touch the screen, a hand while it's held, an angle, a lightning bolt while charging, a clock for a schedule, for an app rule how it turns the screen (a face for Follow face, a turning phone for Auto-rotate, an upright phone for Portrait, or an app grid when it only keeps it on), Zz just before the screen sleeps (dimmed), a coffee cup for Caffeinate and a moon when it sleeps normally.
-  - *Essentials Island*: shows that same icon and a short status in the Essentials Island, with Caffeinate, Eyes, Rotate and All off buttons when expanded, and turns off the status bar icon. It goes through the [Tasker Island Integration](https://github.com/Nes0x/TaskerIslandIntegration) app: install it, turn it on in Essentials under Island → Island apps, and paste its token into Awake. That app only tells Tasker about taps, so for the buttons either relay them with a Tasker profile (Intent Received `pl.nes0x.taskerislandintegration.TAPPED` → Send Intent `dev.awake.ISLAND_TAP` to package `dev.awake`, extras `id:%id` and `data:%data`) or turn on its "Allow commands without a token" (less private). Taps without Awake's secret are ignored. Settings → Essentials Island → How to set it up has the steps.
+  - *Essentials Island*: shows that same icon and a short status in the Essentials Island, with Caffeinate, Eyes, Rotate and All off buttons when expanded, and turns off the status bar icon. It goes through the [Tasker Island Integration](https://github.com/Nes0x/TaskerIslandIntegration) app: install it, turn it on in Essentials under Island → Island apps, and paste its token into Awake. That app only tells Tasker about taps, so for the buttons either relay them with a Tasker profile (Intent Received `pl.nes0x.taskerislandintegration.TAPPED` → Send Intent `dev.awake.ISLAND_TAP` to package `dev.awake`, extras `id:%id` and `data:%data`) or turn on its "Allow commands without a token" (less private). Taps without Awake's secret are ignored. Settings → Notification and Island → How to set it up has the steps.
   - *Caffeinate*: end it when the screen turns off, and whether falling asleep ends it.
   - *Battery guard*: pauses camera checks when the battery is low.
   - *Heat protection* (always on): when the phone gets warm Awake checks the camera half as often, when hot it stops using the camera, and when very hot it lets the screen sleep (except Caffeinate). The history says what was probably warming it (charging, many camera checks, the screen kept on a long time).
   - *MacroDroid / Tasker* commands, the history, and "turn everything off".
-  - *Record diagnostics* (under History): keeps a detailed log of every camera look and how the phone was turned in a file on the phone (up to 2 MB), to read later over USB with `adb shell run-as dev.awake cat files/diagnostics.txt`. History entries are copied into it too, for context.
+  - *Record diagnostics* (Advanced): keeps a detailed log of every camera look and how the phone was turned in a file on the phone (up to 2 MB), to read later over USB with `adb shell run-as dev.awake cat files/diagnostics.txt`. History entries are copied into it too, for context.
 
-All the rules work together: the screen stays on if any one of them says so.
+All the rules work together: the screen stays on if any one of them says so. Where one setting makes another pointless, the other can't be switched on meanwhile, and says why: *Angle* and *In your hand* (which works at any angle; both are fine with "Not when resting on a surface" off), *In the dark* while *In your hand* is on, and Eye, Hand and Angle in a schedule that keeps the screen on itself. A schedule that ends when you fall asleep always has Falling asleep on.
 
 ## Quick Settings tiles and widget
 
@@ -48,7 +48,7 @@ All the rules work together: the screen stays on if any one of them says so.
 
 Send a broadcast with action `dev.awake.COMMAND` and package `dev.awake` (Android only delivers it when the package is set: in MacroDroid "Send intent" or Tasker "Send Intent", target Broadcast, package dev.awake), with any of these extras:
 
-- `token`: required. Your token is in Settings → Automation (Copy token). Commands without it are ignored and noted in the history, so other apps can't control Awake.
+- `token`: required. Your token is in Settings → Advanced → Automation (Copy token). Commands without it are ignored and noted in the history, so other apps can't control Awake.
 
 | Extra | Values |
 |---|---|
@@ -58,7 +58,7 @@ Send a broadcast with action `dev.awake.COMMAND` and package `dev.awake` (Androi
 | `eyes`, `hand`, `angle`, `asleep`, `charging`, `schedules`, `app_rules` | `true`, `false` or `toggle` |
 | `all_off` | anything |
 
-With "Status broadcasts" on (Settings → Automation, off by default because any app could receive it), Awake broadcasts `dev.awake.STATE` whenever what keeps the screen on changes. Its extras are `awake` (true or false), `reasons`, `rotation` and `app`.
+With "Status broadcasts" on (Settings → Advanced → Automation, off by default because any app could receive it), Awake broadcasts `dev.awake.STATE` whenever what keeps the screen on changes. Its extras are `awake` (true or false), `reasons`, `rotation` and `app`.
 
 ## How it works
 
@@ -75,7 +75,7 @@ Open the folder in Android Studio, or run `./gradlew assembleDebug`. You need JD
 
 ## Permissions
 
-These are asked for when a feature needs them, and the Settings tab has a button for each: Display over other apps, Modify system settings, Usage access, Camera, Notifications and Unrestricted battery. Location (approximate) is asked for only to work out sunrise and sunset for schedules. If you refused the camera with "Don't ask again", asking again opens Awake's page in Android's settings so you can allow it there.
+These are asked for when a feature needs them, and Settings → Permissions has a button for each: Display over other apps, Modify system settings, Usage access, Camera, Notifications and Unrestricted battery. Location (approximate) is asked for only to work out sunrise and sunset for schedules. If you refused the camera with "Don't ask again", asking again opens Awake's page in Android's settings so you can allow it there.
 
 ## Licence
 

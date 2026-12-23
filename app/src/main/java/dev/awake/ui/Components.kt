@@ -100,7 +100,9 @@ fun SwitchRow(
         ) {
             RowIcon(icon)
             Column(Modifier.weight(1f)) {
-                Text(title, style = MaterialTheme.typography.titleMedium)
+                // The summary stays readable while it can't be used: it says why.
+                Text(title, style = MaterialTheme.typography.titleMedium,
+                    color = LocalContentColor.current.copy(alpha = if (enabled) 1f else 0.5f))
                 if (summary != null) {
                     Text(summary, style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
                 }
@@ -151,12 +153,13 @@ fun ControlRow(title: String, value: String, summary: String? = null, icon: Imag
 
 /** Connected toggle buttons (Material 3 Expressive button group) for picking one of a few options. */
 @Composable
-fun <T> ChoiceGroup(options: List<Pair<T, String>>, selected: T, onSelect: (T) -> Unit, modifier: Modifier = Modifier) {
+fun <T> ChoiceGroup(options: List<Pair<T, String>>, selected: T, onSelect: (T) -> Unit, modifier: Modifier = Modifier, enabled: Boolean = true) {
     Row(modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(ButtonGroupDefaults.ConnectedSpaceBetween)) {
         options.forEachIndexed { i, (value, label) ->
             ToggleButton(
                 checked = value == selected,
                 onCheckedChange = { onSelect(value) },
+                enabled = enabled,
                 shapes = when (i) {
                     0 -> ButtonGroupDefaults.connectedLeadingButtonShapes()
                     options.lastIndex -> ButtonGroupDefaults.connectedTrailingButtonShapes()

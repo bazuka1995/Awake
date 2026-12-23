@@ -11,6 +11,7 @@ import android.os.PowerManager
 import android.provider.Settings as SysSettings
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.compose.BackHandler
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
 import androidx.activity.result.contract.ActivityResultContracts
@@ -37,6 +38,7 @@ import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.semantics.Role
@@ -100,6 +102,10 @@ class MainActivity : ComponentActivity() {
         // The pill highlights the page mostly on screen; the "show the pill again" reset waits until a swipe settles.
         val tab = Tab.entries[pager.currentPage]
         val scope = rememberCoroutineScope()
+
+        // The page open inside the Settings tab (null: its overview). Back, or tapping Settings again, returns to it.
+        var settingsPage by rememberSaveable { mutableStateOf<SettingsPage?>(null) }
+        BackHandler(tab == Tab.App && settingsPage != null) { settingsPage = null }
 
         // Re-check permissions whenever we come back from a system settings page.
         var resumes by remember { mutableIntStateOf(0) }
@@ -218,7 +224,7 @@ class MainActivity : ComponentActivity() {
                         Tab.Rotate -> RotateScreen(settings, status, perms)
                         Tab.Apps -> AppsScreen(settings, status, perms)
                         Tab.Schedules -> SchedulesScreen(settings, status, perms)
-                        Tab.App -> AppSettingsScreen(settings, status, perms)
+                        Tab.App -> AppSettingsScreen(settings, status, perms, settingsPage) { settingsPage = it }
                     }
                 }
             }
@@ -229,7 +235,10 @@ class MainActivity : ComponentActivity() {
                 exit = slideOutVertically(spatial) { it * 2 } + fadeOut(effects),
                 modifier = Modifier.align(Alignment.BottomCenter).navigationBarsPadding().padding(bottom = 16.dp),
             ) {
-                PillBar(selected = tab, onSelect = { scope.launch { pager.animateScrollToPage(it.ordinal) } })
+                PillBar(selected = tab, onSelect = {
+                    if (it == Tab.App && tab == Tab.App) settingsPage = null
+                    scope.launch { pager.animateScrollToPage(it.ordinal) }
+                })
             }
         }
     }
