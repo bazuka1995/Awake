@@ -625,7 +625,7 @@ fun IslandGroup(s: Settings) {
                     { v -> SettingsStore.update { it.copy(islandIconOnly = v) } })
                 Text(if (s.islandIconOnly) "Just the icon for what's happening: an eye while it sees you, Zz before it sleeps, " +
                         "a moon when it sleeps normally. Caffeinate's pill adds when its timer ends. Expand a pill for the details."
-                    else "The icon and a word or two, like \"Looking\" or \"Until 4:52 pm\".",
+                    else "The icon and a word or two, like \"Looking\", \"Keeping portrait\" or \"4:52 pm\".",
                     style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant,
                     modifier = Modifier.padding(top = 10.dp, start = 4.dp))
             }
@@ -842,9 +842,11 @@ private val StatusIcons = listOf(
     Triple(dev.awake.R.drawable.ic_coffee, "Caffeinate on", "You turned on the keep-on button. Everything else rests"),
     Triple(dev.awake.R.drawable.ic_snooze, "About to sleep", "Dimming: touch the screen or look at it to keep it on"),
     Triple(dev.awake.R.drawable.ic_sleep, "Sleeps normally", "Nothing is keeping the screen on"),
-    Triple(dev.awake.R.drawable.ic_face, "App rule: Follow face", "The app in front has a keep-on rule, and the screen follows your face"),
-    Triple(dev.awake.R.drawable.ic_rotate, "App rule: Auto-rotate", "The same, and the screen turns with the phone"),
-    Triple(dev.awake.R.drawable.ic_portrait, "App rule: Portrait", "The same, and the screen is held in portrait"),
+    Triple(dev.awake.R.drawable.ic_face, "App rule: following face", "A keep-on rule with Follow face, and it sees you"),
+    Triple(dev.awake.R.drawable.ic_portrait, "App rule: keeping portrait", "The screen stays portrait, by the rule or because you're lying down with the phone"),
+    Triple(dev.awake.R.drawable.ic_landscape, "App rule: keeping landscape", "The same, held in landscape"),
+    Triple(dev.awake.R.drawable.ic_rotate, "App rule: turning with the phone", "Auto-rotate, or Follow face when the camera can't be used"),
+    Triple(dev.awake.R.drawable.ic_eye, "App rule: looking for you", "Follow face hasn't seen you lately. Turns with the phone meanwhile"),
     Triple(dev.awake.R.drawable.ic_apps, "App rule", "A keep-on rule that doesn't change rotation (or you just rotated the screen yourself)"),
     Triple(dev.awake.R.drawable.ic_schedule, "Schedule", "A schedule is keeping the screen on"),
     Triple(dev.awake.R.drawable.ic_eye, "Looking", "The camera sees you, or just did"),

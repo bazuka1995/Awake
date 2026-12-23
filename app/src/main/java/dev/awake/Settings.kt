@@ -571,6 +571,12 @@ data class Status(
     val appRuleActive: Boolean = false,
     /** The app rule in effect chose the rotation (not only keep-on). */
     val ruleRotation: Boolean = false,
+    /** Follow face: holding the screen the way your eyes are, whichever way the phone is turned. */
+    val eyesHold: Boolean = false,
+    /** Follow face: it saw which way your head points lately. */
+    val faceFollowed: Boolean = false,
+    /** Follow face with "Trust gravity while upright": the tilt decides right now, not the camera. */
+    val followsTilt: Boolean = false,
     val timerLeftSec: Int? = null,
     val note: String? = null,
     /** Dimmed, about to let the screen sleep; seconds left. */
@@ -590,6 +596,35 @@ data class Status(
     /** You changed rotation yourself: seconds until Awake takes it back, or null. */
     val rotationHandsOffSec: Int? = null,
 )
+
+/** What an app rule is doing to the rotation right now: two words at most for the pill, a sentence, and an icon. */
+data class RuleDoing(val text: String, val detail: String, val icon: Int)
+
+/** Null when the rule in effect leaves rotation alone. Nothing here changes with every look: each change is resent. */
+fun ruleDoing(st: Status): RuleDoing? {
+    if (!st.ruleRotation || st.rotationMode == RotationMode.SYSTEM) return null
+    if (st.rotationHandsOffSec != null) return RuleDoing("Overridden", "You rotated the screen yourself, so it's left to you for now", R.drawable.ic_apps)
+    val sideways = st.phoneUpAngle == 90 || st.phoneUpAngle == 270
+    return when (st.rotationMode) {
+        RotationMode.SYSTEM -> null
+        RotationMode.AUTO -> RuleDoing("Auto-rotate", "Turning the screen with the phone", R.drawable.ic_rotate)
+        RotationMode.PORTRAIT -> if (sideways) RuleDoing("Keeping portrait", "The phone is on its side, but the screen stays portrait", R.drawable.ic_portrait)
+            else RuleDoing("Portrait", "Locked to portrait", R.drawable.ic_portrait)
+        RotationMode.FACE -> when {
+            st.eyesHold -> {
+                val way = if (st.orientationLabel.startsWith("Landscape")) "landscape" else if (st.orientationLabel == "Upside down") "upside down" else "portrait"
+                RuleDoing(if (way == "upside down") "Upside down" else "Keeping $way", "Your eyes are turned with the phone, so the screen stays $way",
+                    if (way == "landscape") R.drawable.ic_landscape else R.drawable.ic_portrait)
+            }
+            st.followsTilt -> RuleDoing("Following tilt", "The phone is upright, so the screen turns with it", R.drawable.ic_rotate)
+            st.faceFollowed -> RuleDoing("Following face", "It sees you: the screen turns with the phone unless you lie down with it", R.drawable.ic_face)
+            st.batteryGuardReason != null || st.heat?.contains("paused") == true ->
+                RuleDoing("Camera paused", "Camera checks are paused, so the screen turns with the phone", R.drawable.ic_rotate)
+            st.dark -> RuleDoing("Dark", "Too dark to see you, so the screen turns with the phone", R.drawable.ic_rotate)
+            else -> RuleDoing("Looking", "It hasn't seen you lately, so the screen turns with the phone", R.drawable.ic_eye)
+        }
+    }
+}
 
 object StatusStore {
     val flow = MutableStateFlow(Status())

@@ -216,7 +216,9 @@ class MainActivity : ComponentActivity() {
             Modifier.fillMaxSize().background(MaterialTheme.colorScheme.surfaceContainer).nestedScroll(pillScroll)
         ) {
             val effects = MaterialTheme.motionScheme.defaultEffectsSpec<Float>()
-            HorizontalPager(state = pager, beyondViewportPageCount = 1) { page ->
+            // On a page inside Settings a swipe goes back to its overview, not to the next tab.
+            HorizontalPager(state = pager, beyondViewportPageCount = 1,
+                userScrollEnabled = tab != Tab.App || settingsPage == null) { page ->
                 CompositionLocalProvider(LocalPillShown provides pillShown) {
                     when (Tab.entries[page]) {
                         Tab.Eyes -> EyesScreen(settings, status, perms)

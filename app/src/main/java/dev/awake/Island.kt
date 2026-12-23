@@ -66,7 +66,7 @@ object Island {
             .put("icon_b64", icon(context, R.drawable.ic_coffee, s.islandChip))
             .apply {
                 // Icon only: the cup says it all, except when it ends (a timer shows its end time).
-                val text = if (s.islandIconOnly) c.until.takeIf { c.on } else if (!c.on) "Off" else c.until?.let { "Until $it" } ?: "On"
+                val text = if (s.islandIconOnly) c.until.takeIf { c.on } else if (!c.on) "Off" else c.until ?: "On"
                 text?.let { put("text", it) }
             }
             .put("tone", "none")

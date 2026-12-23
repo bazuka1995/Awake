@@ -9,6 +9,7 @@ import androidx.compose.animation.slideOutHorizontally
 import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.ScrollState
+import androidx.compose.foundation.gestures.detectHorizontalDragGestures
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
@@ -21,6 +22,7 @@ import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.unit.dp
 import dev.awake.NotifIcon
 import dev.awake.RotationMode
@@ -639,7 +641,13 @@ enum class SettingsPage(val title: String) {
 fun AppSettingsScreen(s: Settings, status: Status, perms: Perms, page: SettingsPage?, open: (SettingsPage?) -> Unit) {
     val scroll = rememberScrollState() // the overview's, kept while one of its pages is open
     val back = { open(null) }
-    AnimatedContent(page, label = "settings page", transitionSpec = {
+    // Swiping right on a page goes back to the overview (sliders keep their own drags).
+    val far = with(androidx.compose.ui.platform.LocalDensity.current) { 72.dp.toPx() }
+    val swipe = if (page == null) Modifier else Modifier.pointerInput(Unit) {
+        var moved = 0f
+        detectHorizontalDragGestures(onDragStart = { moved = 0f }, onDragEnd = { if (moved > far) open(null) }) { _, dx -> moved += dx }
+    }
+    AnimatedContent(page, swipe, label = "settings page", transitionSpec = {
         // In from the right, and back out the same way.
         val dir = if (targetState != null) 1 else -1
         (slideInHorizontally { dir * it / 4 } + fadeIn()) togetherWith (slideOutHorizontally { -dir * it / 4 } + fadeOut())
