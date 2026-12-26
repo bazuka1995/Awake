@@ -75,7 +75,7 @@ data class Settings(
     val automationToken: String = "",
     /** Broadcast dev.awake.STATE (what keeps the screen on, the app in front). Off: other apps can't listen in. */
     val stateBroadcast: Boolean = false,
-    /** Also write the detailed look-by-look log to a file, to read later over USB (see [Diag]). */
+    /** Also write the detailed look-by-look log to a file, to share or read over USB later (see [Diag]). */
     val diagnostics: Boolean = false,
 
     /** Per-app rules, by package name. */

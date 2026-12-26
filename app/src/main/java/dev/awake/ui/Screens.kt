@@ -837,12 +837,21 @@ private fun DiagnosticsGroup(s: Settings) {
     // (One state for the screen's life: the effect keeps the first state it saw, so it mustn't be swapped for a new one.)
     var diagKb by remember { mutableLongStateOf(dev.awake.Diag.sizeKb()) }
     androidx.lifecycle.compose.LifecycleResumeEffect(s.diagnostics) { diagKb = dev.awake.Diag.sizeKb(); onPauseOrDispose { } }
+    val context = androidx.compose.ui.platform.LocalContext.current
     SettingsGroup("Diagnostics", listOfNotNull(
         {
             SwitchRow("Record diagnostics", "Keep a detailed log of every camera look and how the phone was turned, " +
-                "to check a test later over USB. Stays on the phone, up to 2 MB" +
+                "to find out later why something happened. Stays on the phone unless you share it, up to 2 MB" +
                 (if (diagKb > 0) " (${diagKb} KB recorded)" else ""),
                 s.diagnostics, { v -> SettingsStore.update { it.copy(diagnostics = v) } }, Icons.Rounded.BugReport)
+        },
+        {
+            ActionRow("Share the log", "The history" + (if (diagKb > 0) " and the recorded diagnostics" else "") +
+                " as a text file. It names the apps you used and when", Icons.Rounded.Share) {
+                dev.awake.Diag.share(context, aboutForLog(context, s)) {
+                    android.widget.Toast.makeText(context, "Couldn't make the log", android.widget.Toast.LENGTH_LONG).show()
+                }
+            }
         },
         if (diagKb > 0 && !s.diagnostics) {
             {
@@ -852,4 +861,17 @@ private fun DiagnosticsGroup(s: Settings) {
             }
         } else null,
     ))
+}
+
+/** The top of a shared log: the phone and the settings that decide about the screen. Never tokens, accounts or places. */
+private fun aboutForLog(c: android.content.Context, s: Settings): String {
+    val version = runCatching { c.packageManager.getPackageInfo(c.packageName, 0).versionName }.getOrNull()
+    return """
+        Awake $version on ${android.os.Build.MANUFACTURER} ${android.os.Build.MODEL}, Android ${android.os.Build.VERSION.RELEASE}
+        Rotation: ${s.rotation}, unfolded ${s.unfoldedRotation ?: "the same"}, camera beats gravity ${s.faceBeatsGravity}, confirming looks ${s.rotationConfirmLooks}, swap sides ${s.swapSides}, left to you for ${s.rotationPauseMin} min
+        App rules on: ${s.appRulesOn}, for apps ${s.appRules}, for groups ${s.presets.map { it.rule to it.apps }}
+        Eye presence: ${s.faceMode}, every ${s.faceIntervalSec} s, in the dark by hand ${s.darkFallback}; in hand ${s.heldMode}, angle ${s.tiltMode}, falling asleep ${s.asleepMode}
+        May change system settings: ${android.provider.Settings.System.canWrite(c)}, draw over apps: ${android.provider.Settings.canDrawOverlays(c)}
+        Recording diagnostics: ${s.diagnostics}
+    """.trimIndent()
 }

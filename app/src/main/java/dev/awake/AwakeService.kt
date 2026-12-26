@@ -243,6 +243,8 @@ class AwakeService : LifecycleService() {
     private var faceModeWasOn = false
     private var lastChosenRotation: List<Any?>? = null
     private var lastOrientation: Int? = null
+    /** The rotation state last written to the diagnostics, so only changes are. */
+    private var lastRotationDiag = ""
     private var lastRulePkg: String? = null
     private var lastStateKey: Any? = null
     private var lastWidgetKey: Any? = null
@@ -1145,6 +1147,19 @@ class AwakeService : LifecycleService() {
                 RotationMode.FACE -> if (eyesHold) head / 90 else ScreenController.AUTO_ROTATE
             }
         )
+        // Which way the screen really turned, and what was asked for. Without this the log says nothing about rotation in
+        // the dark, where there are no camera looks to write it down.
+        if (Diag.on && screenOn) {
+            val state = "screen at ${displayRotation()?.times(90)}°, phone edge ${edge?.times(90)}°, asked ${orientationLabel(orientation)}" +
+                " (window ${if (forceOrientation == ActivityInfo.SCREEN_ORIENTATION_UNSPECIFIED) "leaves it" else "forces it"}), " +
+                "Android ${screen.systemRotation()}, mode $rotationMode, eyes $headAngle hold=$eyesHold withPhone=$headWithPhone " +
+                "gravityRules=$gravityRules handsOff=$handsOff dark=$dark unfolded=$isUnfolded app=$pkg"
+            if (state != lastRotationDiag) {
+                lastRotationDiag = state
+                Diag.d(TAG, "rotation: $state; turn ${tilt.turnAngle?.toInt()}° tilt ${t}° lux=$lux, " +
+                    "turned ${now - tilt.lastTurnAt} ms ago, eyes confirmed ${if (headConfirmedAt > 0) "${now - headConfirmedAt} ms ago" else "never"}")
+            }
+        }
 
         // The timer belongs to your own Caffeinate (a schedule turning it off doesn't stop a timer you started).
         val timerLeft = if (base.keepOn && base.timerEndsAt > 0)

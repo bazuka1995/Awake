@@ -205,7 +205,7 @@ data class LogEntry(val at: Long, val kind: LogKind, val text: String, val id: L
 /**
  * Diagnostics: the detailed look-by-look lines (what the camera saw, how the phone was turned, what Awake decided).
  * They always go to Android's debug log, which is small and soon overwritten; with the setting on they are also kept
- * in files/diagnostics.txt, so a test away from the computer can be read later over USB
+ * in files/diagnostics.txt, so a test away from the computer can be shared later ([share]) or read over USB
  * (adb shell run-as dev.awake cat files/diagnostics.txt). Two files of up to 1 MB: the older one is dropped.
  */
 object Diag {
@@ -244,6 +244,49 @@ object Diag {
 
     fun clear() {
         writer.execute { dir?.let { java.io.File(it, "diagnostics.txt").delete(); java.io.File(it, "diagnostics.old.txt").delete() } }
+    }
+
+    /**
+     * Opens Android's share sheet with one text file: [about], the history, then the recorded diagnostics (if any).
+     * Main thread; the file is made on the writer thread, after everything already waiting to be written.
+     * [failed] is called on the main thread if that doesn't work.
+     */
+    fun share(c: Context, about: String, failed: () -> Unit) {
+        val history = EventLog.entries.value
+        val main = android.os.Handler(android.os.Looper.getMainLooper())
+        writer.execute {
+            val uri = runCatching {
+                val folder = java.io.File(c.cacheDir, "share").apply { mkdirs() }
+                val f = java.io.File(folder, "awake-log.txt")
+                f.bufferedWriter().use { out ->
+                    writeReport(out, about, history, listOf("diagnostics.old.txt", "diagnostics.txt").map { java.io.File(c.filesDir, it) })
+                }
+                androidx.core.content.FileProvider.getUriForFile(c, c.packageName + ".files", f)
+            }.onFailure { android.util.Log.w("Awake", "making the log to share failed", it) }.getOrNull()
+            main.post {
+                val send = android.content.Intent(android.content.Intent.ACTION_SEND).setType("text/plain")
+                    .putExtra(android.content.Intent.EXTRA_STREAM, uri)
+                    .putExtra(android.content.Intent.EXTRA_SUBJECT, "Awake log")
+                    .addFlags(android.content.Intent.FLAG_GRANT_READ_URI_PERMISSION)
+                // The clip lets the share sheet itself read the file too, for its preview.
+                send.clipData = uri?.let { android.content.ClipData.newRawUri("Awake log", it) }
+                if (uri == null || runCatching { c.startActivity(android.content.Intent.createChooser(send, "Share Awake's log")) }.isFailure) failed()
+            }
+        }
+    }
+
+    /** The history names the Google account you back up to: nobody you share a log with needs that. */
+    private val EMAIL = Regex("""[^\s@]+@[^\s@]+""")
+
+    /** Oldest first throughout, so it reads in the order things happened. [history] is newest first, as it's kept. */
+    internal fun writeReport(out: java.io.Writer, about: String, history: List<LogEntry>, files: List<java.io.File>) {
+        val time = java.text.SimpleDateFormat("MM-dd HH:mm:ss", java.util.Locale.US)
+        out.write("$about\n\n=== History\n")
+        history.asReversed().forEach { out.write("${time.format(java.util.Date(it.at))} ${it.kind}: ${it.text.replace(EMAIL, "(email)")}\n") }
+        out.write("\n=== Diagnostics\n")
+        val kept = files.filter { it.length() > 0 }
+        if (kept.isEmpty()) out.write("(nothing recorded)\n")
+        kept.forEach { f -> f.forEachLine { out.write(it.replace(EMAIL, "(email)") + "\n") } }
     }
 }
 

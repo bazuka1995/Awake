@@ -106,6 +106,13 @@ class ScreenController(private val context: Context) {
         cr.registerContentObserver(SysSettings.System.getUriFor(SysSettings.System.USER_ROTATION), false, rotationObserver)
     }
 
+    /** Android's own rotation setting right now, for the diagnostics. */
+    fun systemRotation(): String {
+        val cr = context.contentResolver
+        return if (SysSettings.System.getInt(cr, SysSettings.System.ACCELEROMETER_ROTATION, 1) == 1) "auto-rotates"
+            else "locked at ${SysSettings.System.getInt(cr, SysSettings.System.USER_ROTATION, 0) * 90}°"
+    }
+
     /** You changed rotation yourself: keep your setting (don't put the old one back) and stop setting it. */
     fun releaseToUser() {
         expectAccel = null
