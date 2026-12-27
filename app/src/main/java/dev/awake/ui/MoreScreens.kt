@@ -740,11 +740,12 @@ fun BackupGroup() {
     val load = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
         uri ?: return@rememberLauncherForActivityResult
         io.launch {
-            val ok = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
+            val read = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
                 runCatching { context.contentResolver.openInputStream(uri)!!.use { it.readBytes().decodeToString() } }
-                    .getOrNull()?.let { SettingsStore.import(context, it) } == true
             }
-            if (ok) {
+            val ok = read.getOrNull()?.let { kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) { SettingsStore.import(context, it) } }
+            if (ok == null) toast("Couldn't read that file: ${read.exceptionOrNull()?.message}")
+            else if (ok) {
                 EventLog.add(LogKind.INFO, "Settings restored from a backup")
                 dev.awake.AwakeService.sync(context)
                 toast("Settings restored. Permissions aren't part of a backup: allow them again in Settings → Permissions.")
@@ -764,14 +765,46 @@ fun BackupGroup() {
     var driveLast by remember { mutableLongStateOf(dev.awake.DriveBackup.lastBackup(context)) }
     var driveError by remember { mutableStateOf(dev.awake.DriveBackup.lastError(context)) }
     var busy by remember { mutableStateOf<String?>(null) }
-    fun refreshDrive() { driveLast = dev.awake.DriveBackup.lastBackup(context); driveError = dev.awake.DriveBackup.lastError(context) }
+    var older by remember { mutableStateOf(dev.awake.DriveBackup.olderWaiting(context)) }
+    fun refreshDrive() {
+        driveLast = dev.awake.DriveBackup.lastBackup(context); driveError = dev.awake.DriveBackup.lastError(context)
+        older = dev.awake.DriveBackup.olderWaiting(context)
+    }
     LifecycleStartEffect(Unit) { refreshDrive(); onStopOrDispose { } }
+    fun backUpNow() {
+        scope.launch {
+            busy = "Backing up…"
+            dev.awake.DriveBackup.backupNow(context)
+                .onSuccess { toast("Backed up to Google Drive") }.onFailure { toast("Backup failed: ${it.message}") }
+            busy = null; refreshDrive()
+        }
+    }
+    fun restoreDrive() {
+        scope.launch {
+            busy = "Restoring…"
+            dev.awake.DriveBackup.restore(context)
+                .onSuccess { found ->
+                    if (found) { dev.awake.AwakeService.sync(context); toast("Settings restored from Google Drive") }
+                    else toast("There's no backup in Google Drive yet")
+                }.onFailure { toast("Couldn't restore: ${it.message}") }
+            busy = null; refreshDrive()
+        }
+    }
+    // Signed in, and Drive already had a backup: which of the two to keep is yours to say.
+    var offering by remember { mutableStateOf(false) }
+    if (offering) Confirm("Restore your earlier backup?", "Your Google Drive already has an Awake backup. " +
+        "Restoring replaces all your settings here with it. Until you restore it or tap \"Back up now\", nothing is backed up.",
+        "Restore", { offering = false }) { restoreDrive() }
+    var replacing by remember { mutableStateOf(false) }
+    if (replacing) Confirm("Replace the backup in Drive?", "It's from before you signed in here. The settings you have now take its place. This can't be undone.",
+        "Replace", { replacing = false }) { backUpNow() }
     val activity = context as android.app.Activity
     val signIn = rememberLauncherForActivityResult(ActivityResultContracts.StartIntentSenderForResult()) { r ->
         scope.launch {
             busy = "Signing in…"
             runCatching { dev.awake.DriveBackup.finishSignIn(activity, r.data) }
                 .onFailure { toast(if (r.resultCode == android.app.Activity.RESULT_CANCELED) "Sign-in cancelled" else "Couldn't sign in: ${it.message}") }
+                .onSuccess { offering = dev.awake.DriveBackup.olderWaiting(context) }
             busy = null; refreshDrive()
         }
     }
@@ -781,7 +814,10 @@ fun BackupGroup() {
         scope.launch {
             busy = "Signing in…"
             runCatching { dev.awake.DriveBackup.beginSignIn(activity) }
-                .onSuccess { pi -> pi?.let { signIn.launch(androidx.activity.result.IntentSenderRequest.Builder(it.intentSender).build()) } }
+                .onSuccess { pi ->
+                    if (pi != null) signIn.launch(androidx.activity.result.IntentSenderRequest.Builder(pi.intentSender).build())
+                    else offering = dev.awake.DriveBackup.olderWaiting(context)
+                }
                 .onFailure { toast("Couldn't sign in: ${it.message}") }
             busy = null; refreshDrive()
         }
@@ -794,7 +830,8 @@ fun BackupGroup() {
             // Tapping it signs in again: the way back after Google asks you to (the last backup says so).
             ActionRow(s.driveAccount,
                 busy ?: (driveError?.let { "Last backup failed: $it. Tap to sign in again" }
-                    ?: if (driveLast > 0) "Last backup: ${fmt.format(Date(driveLast))}" else "No backup yet"),
+                    ?: if (older) "Not backing up yet: Drive already has a backup. Restore it, or back up now to replace it"
+                    else if (driveLast > 0) "Last backup: ${fmt.format(Date(driveLast))}" else "No backup yet"),
                 Icons.Rounded.AccountCircle) { startSignIn() }
         },
         {
@@ -815,26 +852,13 @@ fun BackupGroup() {
         {
             ActionRow("Back up now", null, Icons.Rounded.CloudUpload) {
                 if (busy != null) return@ActionRow
-                scope.launch {
-                    busy = "Backing up…"
-                    dev.awake.DriveBackup.backupNow(context)
-                        .onSuccess { toast("Backed up to Google Drive") }.onFailure { toast("Backup failed: ${it.message}") }
-                    busy = null; refreshDrive()
-                }
+                if (older) replacing = true else backUpNow()
             }
         },
         {
             ActionRow("Restore from Google Drive", "Replaces all your settings with the backup in Drive", Icons.Rounded.CloudDownload) {
                 if (busy != null) return@ActionRow
-                restoring = { scope.launch {
-                    busy = "Restoring…"
-                    dev.awake.DriveBackup.restore(context)
-                        .onSuccess { found ->
-                            if (found) { dev.awake.AwakeService.sync(context); toast("Settings restored from Google Drive") }
-                            else toast("There's no backup in Google Drive yet")
-                        }.onFailure { toast("Couldn't restore: ${it.message}") }
-                    busy = null; refreshDrive()
-                } }
+                restoring = { restoreDrive() }
             }
         },
         {

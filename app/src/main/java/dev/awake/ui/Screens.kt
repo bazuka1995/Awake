@@ -173,10 +173,19 @@ private fun ScheduleNote(s: Settings, st: Status, sets: (dev.awake.Overrides) ->
     NoteCard(if (what.isEmpty()) "" else "Schedule $names is setting ${what.joinToString(", ")} right now. Changes to that here count once it ends.")
 }
 
+/** Why the camera isn't used at all right now: the battery guard, or a hot phone. */
+private fun cameraPaused(st: Status): String? =
+    st.batteryGuardReason?.let { "Camera paused by the battery guard ($it)" } ?: st.heat?.takeIf { "camera paused" in it }
+
+/** "40 s", "12 min", "3 h": a reading of thousands of seconds says nothing. */
+private fun howLong(sec: Int) = when { sec < 120 -> "$sec s"; sec < 7200 -> "${sec / 60} min"; else -> "${sec / 3600} h" }
+
 private fun eyeLines(base: Settings, st: Status): List<LiveLine> {
     if (!st.running) return emptyList()
     val s = base.effective(st)
+    val paused = cameraPaused(st)
     return buildList {
+        if (paused != null && (s.faceMode || s.asleepMode)) add(LiveLine(if (st.batteryGuardReason != null) Icons.Rounded.BatterySaver else Icons.Rounded.Thermostat, paused))
         if (s.faceMode) {
             val seen = st.faceSecondsAgo
             add(LiveLine(Icons.Rounded.Face, when {
@@ -184,10 +193,11 @@ private fun eyeLines(base: Settings, st: Status): List<LiveLine> {
                 st.dark -> "Too dark to see you" + if (s.darkFallback) ", using Hand presence instead" else ""
                 seen == null -> "Haven't seen your face yet"
                 seen < 2 -> "You're looking" + if (st.eyesOpen == false) " (eyes closed)" else ""
-                st.faceHoldSec != null -> "Last saw you $seen s ago · stays on for ${st.faceHoldSec} s more"
-                else -> "Last saw you $seen s ago · no longer keeping on"
+                st.faceHoldSec != null -> "Last saw you ${howLong(seen)} ago · stays on for ${st.faceHoldSec} s more"
+                else -> "Last saw you ${howLong(seen)} ago · no longer keeping on"
             }))
             add(LiveLine(Icons.Rounded.Schedule, when {
+                paused != null -> "Not checking: the camera is paused"
                 st.nextLookSec == null && st.dark -> "Not checking: too dark (${st.lux?.let { "%.0f lux".format(it) } ?: "?"})"
                 st.nextLookSec == null && !st.reasons.none { it != "Looking" } -> "Not checking: something else is keeping it on"
                 st.nextLookSec == null -> "Not checking (screen off or no camera access)"
@@ -280,23 +290,31 @@ private fun rotateLines(base: Settings, st: Status): List<LiveLine> {
                 add(LiveLine(Icons.Rounded.PhoneAndroid, "Phone: ${phoneWords(up, flat)}", detail = true))
                 add(LiveLine(Icons.Rounded.Visibility,
                     if (head == null) "Eyes: not seen yet" else "Eyes: ${eyeWords(head)}", detail = true))
-                add(LiveLine(Icons.Rounded.AutoAwesome, when {
-                    head == null -> "Auto-rotate until it sees your eyes: $screen."
+                add(LiveLine(Icons.Rounded.AutoAwesome, if (!st.eyesHold) when {
+                    // Not holding: it's plain auto-rotate, and Android decides which way (Awake isn't told).
+                    flat -> "The phone is lying flat, so the screen stays the way it was."
+                    st.followsTilt -> "The phone is upright, so the screen turns with it, by its tilt."
+                    head == null -> "The screen turns with the phone until it sees your eyes."
+                    up == null || head != up -> "The screen turns with the phone until it has seen your eyes again."
+                    head == 0 -> "You and the phone are both upright, so it's portrait."
+                    else -> "You turned the phone while sitting up, so the screen turned with it, just like auto-rotate."
+                } else when {
+                    head == null || head == up -> "Showing $screen to match your eyes."
                     flat -> "The phone is flat, so only your eyes count: $screen."
                     up == null -> "Showing $screen to match your eyes."
-                    head == up && head == 0 -> "You and the phone are both upright, so it's portrait."
-                    head == up -> "You turned the phone while sitting up, so it rotated to $screen, just like auto-rotate."
                     head == 0 -> "The phone is ${phoneWords(up, flat)}, but you're lying the same way, " +
                         "so it stays portrait to your eyes. Auto-rotate would have turned it."
                     up == 0 -> "The phone is upright but you're lying on your side, so it shows $screen to match your eyes."
                     else -> "Showing $screen to match your eyes rather than gravity."
                 }))
+                val paused = cameraPaused(st).takeIf { !st.followsTilt } // by its tilt it needs no camera
                 add(LiveLine(Icons.Rounded.Schedule, when {
+                    paused != null -> "$paused: turn the phone and auto-rotate follows it"
                     st.cameraActive -> "Checking your face now…"
                     st.dark -> "Too dark to see you: turn the phone and auto-rotate follows it"
                     st.nextLookSec != null -> "Next face check in ${st.nextLookSec} s (sooner if you turn the phone)"
                     else -> "Not checking right now"
-                }, detail = !st.dark))
+                }, detail = !st.dark && paused == null))
             }
         }
     }

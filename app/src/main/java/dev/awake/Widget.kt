@@ -41,6 +41,8 @@ import androidx.glance.layout.height
 import androidx.glance.layout.padding
 import androidx.glance.layout.size
 import androidx.glance.layout.width
+import androidx.glance.semantics.contentDescription
+import androidx.glance.semantics.semantics
 import androidx.glance.text.FontWeight
 import androidx.glance.text.Text
 import androidx.glance.text.TextStyle
@@ -190,13 +192,13 @@ private fun Content(m: WidgetModel) {
             }
             Spacer(GlanceModifier.defaultWeight())
             Row(GlanceModifier.fillMaxWidth()) {
-                WidgetButton(R.drawable.ic_bulb, if (wide) "Keep on" else null, m.keepOn, actionRunCallback<ToggleKeepOn>(), GlanceModifier.defaultWeight())
+                WidgetButton(R.drawable.ic_bulb, "Keep on", wide, m.keepOn, spoken(m.keepOn), actionRunCallback<ToggleKeepOn>(), GlanceModifier.defaultWeight())
                 Spacer(GlanceModifier.width(6.dp))
                 val eyesAction = if (m.eyesNeedCamera) startActivityWith(askCameraIntent(LocalContext.current)) else actionRunCallback<ToggleEyes>()
-                WidgetButton(R.drawable.ic_face, if (wide) "Eyes" else null, m.eyes, eyesAction, GlanceModifier.defaultWeight())
+                WidgetButton(R.drawable.ic_face, "Eyes", wide, m.eyes, spoken(m.eyes), eyesAction, GlanceModifier.defaultWeight())
                 Spacer(GlanceModifier.width(6.dp))
-                WidgetButton(R.drawable.ic_rotate, if (wide) when (m.rotation) { RotationMode.SYSTEM -> "System"; RotationMode.AUTO -> "Auto"; RotationMode.PORTRAIT -> "Portrait"; RotationMode.FACE -> "Face" } else null,
-                    m.rotation != RotationMode.SYSTEM, actionRunCallback<CycleRotation>(), GlanceModifier.defaultWeight())
+                WidgetButton(R.drawable.ic_rotate, when (m.rotation) { RotationMode.SYSTEM -> "System"; RotationMode.AUTO -> "Auto"; RotationMode.PORTRAIT -> "Portrait"; RotationMode.FACE -> "Face" },
+                    wide, m.rotation != RotationMode.SYSTEM, "rotation", actionRunCallback<CycleRotation>(), GlanceModifier.defaultWeight())
             }
         }
     }
@@ -211,16 +213,19 @@ private fun InfoLine(icon: Int, text: String, color: ColorProvider) {
     }
 }
 
+private fun spoken(on: Boolean) = if (on) "on" else "off"
 
+/** [label] is only written on a wide widget. Read out loud it's always there, followed by [state]: the colour says nothing then. */
 @Composable
-private fun WidgetButton(icon: Int, label: String?, on: Boolean, action: androidx.glance.action.Action, modifier: GlanceModifier) {
+private fun WidgetButton(icon: Int, label: String, wide: Boolean, on: Boolean, state: String, action: androidx.glance.action.Action, modifier: GlanceModifier) {
     val c = GlanceTheme.colors
     val bg: ColorProvider = if (on) c.primary else c.secondaryContainer
     val fg: ColorProvider = if (on) c.onPrimary else c.onSecondaryContainer
-    Box(modifier.height(44.dp).cornerRadius(22.dp).background(bg).clickable(action), contentAlignment = Alignment.Center) {
+    Box(modifier.height(44.dp).cornerRadius(22.dp).background(bg).clickable(action)
+        .semantics { contentDescription = "$label, $state" }, contentAlignment = Alignment.Center) {
         Row(verticalAlignment = Alignment.CenterVertically) {
-            Image(ImageProvider(icon), label, GlanceModifier.size(20.dp), colorFilter = ColorFilter.tint(fg))
-            if (label != null) {
+            Image(ImageProvider(icon), null, GlanceModifier.size(20.dp), colorFilter = ColorFilter.tint(fg))
+            if (wide) {
                 Spacer(GlanceModifier.width(4.dp))
                 Text(label, maxLines = 1, style = TextStyle(color = fg, fontSize = 12.sp, fontWeight = FontWeight.Medium))
             }

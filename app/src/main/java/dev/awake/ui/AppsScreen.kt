@@ -99,6 +99,13 @@ private fun ruleSummary(r: AppRule) = listOfNotNull(
     "keep on".takeIf { r.keepOn },
 ).joinToString(" · ")
 
+/** How many of a preset's icons (28 wide, 6 apart, seven at most) go in [width], leaving 32 for "+7" if some don't. */
+internal fun iconsThatFit(width: Float, count: Int): Int {
+    val all = minOf(count, 7)
+    if (count == all && all * 34 - 6 <= width) return all
+    return ((width - 32) / 34).toInt().coerceIn(1, all)
+}
+
 @Composable
 fun AppsScreen(s: Settings, status: Status, perms: Perms) = Page("Apps", status, liveLinesFor(Tab.Apps, s, status)) {
     val context = LocalContext.current
@@ -136,10 +143,14 @@ fun AppsScreen(s: Settings, status: Status, perms: Perms) = Page("Apps", status,
                             Text("${ruleSummary(p.rule)} · ${p.apps.size} ${if (p.apps.size == 1) "app" else "apps"}", style = MaterialTheme.typography.bodyMedium,
                                 color = MaterialTheme.colorScheme.onSurfaceVariant)
                             Spacer(Modifier.height(8.dp))
-                            Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                                p.apps.take(7).forEach { AppIcon(it, 28) }
-                                if (p.apps.size > 7) Text("+${p.apps.size - 7}", style = MaterialTheme.typography.labelLarge,
-                                    modifier = Modifier.align(Alignment.CenterVertically))
+                            // As many as fit beside "Open now" and the arrow, with room for how many more there are.
+                            BoxWithConstraints {
+                                val fits = iconsThatFit(maxWidth.value, p.apps.size)
+                                Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                                    p.apps.take(fits).forEach { AppIcon(it, 28) }
+                                    if (p.apps.size > fits) Text("+${p.apps.size - fits}", style = MaterialTheme.typography.labelLarge, maxLines = 1,
+                                        modifier = Modifier.align(Alignment.CenterVertically))
+                                }
                             }
                         }
                         if (status.foregroundApp in p.apps && status.foregroundApp !in s.appRules) {

@@ -47,6 +47,7 @@ object DriveBackup {
     private const val WORK_PERIODIC = "drive-backup-periodic"
     private const val WORK_CHANGE = "drive-backup-change"
     private const val STATE = "awake_state"
+    private const val OLDER = "driveOlderWaiting"
 
     /** A sign-in that needs you (consent, or Google forgot it): only the app can show that, not a background backup. */
     class NeedsSignIn : Exception("Sign in to Google again")
@@ -62,9 +63,16 @@ object DriveBackup {
     private fun setResult(c: Context, error: String?) {
         c.getSharedPreferences(STATE, Context.MODE_PRIVATE).edit {
             putString("lastDriveError", error)
-            if (error == null) putLong("lastDriveBackup", System.currentTimeMillis())
+            if (error == null) { putLong("lastDriveBackup", System.currentTimeMillis()); remove(OLDER) }
         }
     }
+
+    /**
+     * Drive holds a backup from before this sign-in (Awake was reinstalled, this is a new phone, or you had signed out). Nothing is
+     * backed up by itself until you've restored it or tapped "Back up now", or a fresh install would replace it with
+     * its own empty settings.
+     */
+    fun olderWaiting(c: Context) = c.getSharedPreferences(STATE, Context.MODE_PRIVATE).getBoolean(OLDER, false)
 
     /**
      * From the app's start: keep the schedule in step with the sign-in and frequency (however they change: the picker,
@@ -88,6 +96,9 @@ object DriveBackup {
                 }
         }
     }
+
+    /** The earlier backup is restored (or gone): backing up can go on by itself. */
+    private fun chosen(c: Context) = c.getSharedPreferences(STATE, Context.MODE_PRIVATE).edit { remove(OLDER) }
 
     /** Daily or weekly backups while signed in; nothing otherwise. */
     fun schedule(context: Context) {
@@ -127,9 +138,13 @@ object DriveBackup {
         val email = withContext(Dispatchers.IO) {
             JSONObject(http("GET", "https://www.googleapis.com/oauth2/v3/userinfo", token)).optString("email")
         }.ifEmpty { "your Google account" }
+        val last = lastBackup(context)
+        val older = isOlder(last, last == 0L && withContext(Dispatchers.IO) { findFile(token) } != null)
+        // Before the account: saving that starts the scheduled backups, and the first one comes at once.
+        context.getSharedPreferences(STATE, Context.MODE_PRIVATE).edit { putBoolean(OLDER, older) }
         SettingsStore.update { it.copy(driveAccount = email) }
-        EventLog.add(LogKind.INFO, "Google Drive backup: signed in as $email")
-        backupNow(context)
+        EventLog.add(LogKind.INFO, "Google Drive backup: signed in as $email" + if (older) ", found an earlier backup" else "")
+        if (!older) backupNow(context)
     }
 
     /** Signs out: Google forgets Awake's access, and scheduled backups stop. The backup in Drive stays. */
@@ -144,7 +159,7 @@ object DriveBackup {
         }
         SettingsStore.update { it.copy(driveAccount = "") } // (stops the scheduled backups, through start())
         WorkManager.getInstance(context).cancelUniqueWork(WORK_CHANGE)
-        context.getSharedPreferences(STATE, Context.MODE_PRIVATE).edit { remove("lastDriveBackup").remove("lastDriveError") }
+        context.getSharedPreferences(STATE, Context.MODE_PRIVATE).edit { remove("lastDriveBackup").remove("lastDriveError").remove(OLDER) }
         EventLog.add(LogKind.INFO, "Google Drive backup: signed out")
     }
 
@@ -171,8 +186,10 @@ object DriveBackup {
             runCatching {
                 val json = withToken(context) { t ->
                     findFile(t)?.let { id -> http("GET", "https://www.googleapis.com/drive/v3/files/$id?alt=media", t) }
-                } ?: return@runCatching false
+                }
+                if (json == null) { chosen(context); return@runCatching false }
                 if (!SettingsStore.import(context, json)) error("The backup in Drive couldn't be read")
+                chosen(context)
                 EventLog.add(LogKind.INFO, "Settings restored from Google Drive")
                 true
             }
@@ -242,11 +259,14 @@ object DriveBackup {
     }
 }
 
+/** Whether a backup [found] in Drive at sign-in is an earlier one: nothing was backed up from here since signing in ([lastBackup] is 0). */
+internal fun isOlder(lastBackup: Long, found: Boolean) = found && lastBackup == 0L
+
 /** The scheduled backup (daily, weekly, or a couple of minutes after a change). */
 class DriveBackupWorker(context: Context, params: WorkerParameters) : CoroutineWorker(context, params) {
     override suspend fun doWork(): Result {
         SettingsStore.init(applicationContext)
-        if (SettingsStore.value.driveAccount.isEmpty()) return Result.success()
+        if (SettingsStore.value.driveAccount.isEmpty() || DriveBackup.olderWaiting(applicationContext)) return Result.success()
         val r = DriveBackup.backupNow(applicationContext)
         val e = r.exceptionOrNull() ?: return Result.success()
         if (e is DriveBackup.NeedsSignIn) {
