@@ -12,6 +12,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.unit.dp
 import dev.awake.RotationMode
@@ -68,7 +69,7 @@ private fun ScheduleFlow(sc: Schedule, active: Boolean, masterOn: Boolean, noSle
         Column(Modifier.padding(start = 20.dp, end = 12.dp, top = 12.dp, bottom = 16.dp)) {
             Row(verticalAlignment = Alignment.CenterVertically) {
                 Column(Modifier.weight(1f)) {
-                    Text(sc.name, style = MaterialTheme.typography.titleLarge)
+                    Text(sc.name, style = MaterialTheme.typography.titleLarge, modifier = Modifier.semantics { heading() })
                     Text(
                         when {
                             active -> "Active now"
@@ -77,7 +78,7 @@ private fun ScheduleFlow(sc: Schedule, active: Boolean, masterOn: Boolean, noSle
                             else -> daysText(sc.days)
                         },
                         style = MaterialTheme.typography.bodyMedium,
-                        color = if (active) colors.primary else colors.onSurfaceVariant,
+                        color = if (active) colors.onSecondaryContainer else colors.onSurfaceVariant,
                     )
                 }
                 Switch(sc.enabled, { v ->
@@ -87,7 +88,7 @@ private fun ScheduleFlow(sc: Schedule, active: Boolean, masterOn: Boolean, noSle
             }
             Spacer(Modifier.height(12.dp))
             val changes = changeSteps(sc)
-            FlowStep(triggerIcon(sc.start.kind), "Starts", Scheduler.describe(sc.start) + " · " + daysText(sc.days), line = true)
+            FlowStep(triggerIcon(sc.start.kind), "Starts", Scheduler.describe(sc.start).replaceFirstChar { it.uppercase() }, line = true)
             if (changes.isEmpty()) FlowStep(Icons.Rounded.Tune, "Changes", "Nothing yet: tap to choose", line = true)
             changes.forEachIndexed { i, (icon, text) -> FlowStep(icon, if (i == 0) "Changes" else null, text, line = true) }
             FlowStep(triggerIcon(sc.end.kind), "Ends", Scheduler.describe(sc.end).replaceFirstChar { it.uppercase() } + ", then back to your own settings", line = false)
@@ -120,7 +121,7 @@ private fun FlowStep(icon: ImageVector, label: String?, text: String, line: Bool
             if (line) Box(Modifier.width(2.dp).weight(1f).background(colors.outlineVariant))
         }
         Column(Modifier.padding(start = 14.dp, bottom = if (line) 12.dp else 0.dp).heightIn(min = 36.dp), verticalArrangement = Arrangement.Center) {
-            if (label != null) Text(label.uppercase(), style = MaterialTheme.typography.labelSmall, color = colors.primary)
+            if (label != null) Text(label, style = MaterialTheme.typography.labelMedium, color = colors.onSurfaceVariant)
             Text(text, style = MaterialTheme.typography.bodyLarge)
         }
     }

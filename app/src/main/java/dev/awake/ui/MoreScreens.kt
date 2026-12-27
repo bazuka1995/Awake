@@ -26,6 +26,8 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.foundation.selection.toggleable
+import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.unit.dp
@@ -82,6 +84,8 @@ private fun LogKind.icon(): ImageVector = when (this) {
 fun HistorySheet(onDismiss: () -> Unit) {
     val entries by EventLog.entries.collectAsState()
     var onlyOff by remember { mutableStateOf(false) }
+    var clearing by remember { mutableStateOf(false) }
+    if (clearing) Confirm("Clear the history?", "Every entry goes, and they can't be brought back.", "Clear", { clearing = false }) { EventLog.clear() }
     val shown = if (onlyOff) entries.filter { it.kind == LogKind.OFF || it.kind == LogKind.WARN || it.kind == LogKind.SLEEP } else entries
     val time = remember { DateFormat.getTimeInstance(DateFormat.SHORT) }
     val clipboard = androidx.compose.ui.platform.LocalClipboardManager.current
@@ -102,7 +106,7 @@ fun HistorySheet(onDismiss: () -> Unit) {
                 clipboard.setText(androidx.compose.ui.text.AnnotatedString(text))
                 android.widget.Toast.makeText(context, "Copied ${shown.size} entries", android.widget.Toast.LENGTH_SHORT).show()
             }, enabled = shown.isNotEmpty()) { Text("Copy") }
-            TextButton(onClick = { EventLog.clear() }) { Text("Clear") }
+            TextButton(onClick = { clearing = true }, enabled = entries.isNotEmpty()) { Text("Clear") }
         }
         Row(Modifier.padding(horizontal = 24.dp, vertical = 8.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
             FilterChip(!onlyOff, { onlyOff = false }, { Text("Everything") })
@@ -127,7 +131,6 @@ fun HistorySheet(onDismiss: () -> Unit) {
                 item(key = e.id) {
                 Row(Modifier.padding(8.dp), horizontalArrangement = Arrangement.spacedBy(12.dp)) {
                     Icon(e.kind.icon(), null, Modifier.size(20.dp), tint = when (e.kind) {
-                        LogKind.OFF, LogKind.SLEEP -> MaterialTheme.colorScheme.error
                         LogKind.ON -> MaterialTheme.colorScheme.primary
                         else -> MaterialTheme.colorScheme.onSurfaceVariant
                     })
@@ -148,15 +151,18 @@ fun HistorySheet(onDismiss: () -> Unit) {
 @Composable
 fun WarnGroup(s: Settings, perms: Perms) = SettingsGroup("Before sleeping", buildList {
     add {
-        SwitchRow("Dim first", if (s.warnBeforeSleep && !perms.overlay) "Can't dim yet: allow \"Display over other apps\" in Settings → Permissions"
-            else "When nothing is keeping it on any more, dim for a moment before the screen goes off. " +
-            "Touch it or look at it to keep it on. If the camera is allowed, it looks for you once first and only dims if it doesn't see you.",
-            s.warnBeforeSleep, { v -> SettingsStore.update { it.copy(warnBeforeSleep = v) } }, Icons.Rounded.BrightnessLow)
+        SwitchRow("Dim first", if (s.warnBeforeSleep && !perms.overlay) "Can't dim yet: needs \"Display over other apps\""
+            else "A moment before the screen goes off. Touch it or look at it to keep it on",
+            s.warnBeforeSleep, { v -> SettingsStore.update { it.copy(warnBeforeSleep = v) } }, Icons.Rounded.BrightnessLow,
+            more = "This happens when nothing is keeping the screen on any more. If the camera is allowed, it looks for you once first and only dims if it doesn't see you.")
+    }
+    if (s.warnBeforeSleep && !perms.overlay) add {
+        ActionRow("Allow \"Display over other apps\"", "Opens Android's settings", Icons.Rounded.OpenInNew) { perms.askOverlay() }
     }
     if (s.warnBeforeSleep) add {
         var sec by remember(s.warnSec) { mutableFloatStateOf(s.warnSec.toFloat()) }
         ControlRow("Dim for", "${sec.roundToInt()} s", null, Icons.Rounded.Timer) {
-            Slider(value = sec, onValueChange = { sec = it }, valueRange = 2f..15f, steps = 12,
+            NamedSlider(value = sec, onValueChange = { sec = it }, valueRange = 2f..15f, steps = 12,
                 onValueChangeFinished = { SettingsStore.update { it.copy(warnSec = sec.roundToInt()) } })
         }
     }
@@ -166,22 +172,21 @@ fun WarnGroup(s: Settings, perms: Perms) = SettingsGroup("Before sleeping", buil
 fun AsleepGroup(s: Settings, perms: Perms) = SettingsGroup("Falling asleep", buildList {
     add {
         SwitchRow("Pause when I fall asleep",
-            if (s.asleepMode && !perms.camera) "No camera access, so it can't check. Switch off and on again to allow it" else
-            "While something plays and you're holding the phone, checks your eyes. If they stay closed, it pauses playback and lets the screen sleep. " +
-                "Never with the phone resting on a table or bedside, or with the screen off.",
+            if (s.asleepMode && !perms.camera) "Can't check yet: the camera isn't allowed" else
+            "When your eyes stay closed, pauses what's playing and lets the screen sleep",
             s.asleepMode, { v ->
                 if (v) perms.askCamera { SettingsStore.update { it.copy(asleepMode = true) } }
                 else SettingsStore.update { it.copy(asleepMode = false) }
-            }, Icons.Rounded.Hotel)
+            }, Icons.Rounded.Hotel, more = "It only checks while something plays and you're holding the phone: never with the phone resting on a table or bedside, or with the screen off.")
     }
     if (s.usesAsleep) add {
         var sec by remember(s.asleepSec) { mutableFloatStateOf(s.asleepSec.toFloat()) }
         ControlRow("Eyes closed for", secText(sec.roundToInt()),
             (s.copy(asleepSec = sec.roundToInt()).asleepAfterSec.takeIf { it > sec.roundToInt() }
                 ?.let { "Really at least ${secText(it)}: \"Check every\" (above) is longer than this, and it takes two checks. " } ?: "") +
-            "Shorter reacts sooner, but may pause during a long blink or when you look down. Videos keep the screen on until then. " +
-                "With music the screen can go off first, and then the music plays on." + if (s.asleepMode) "" else " Used by a schedule.", Icons.Rounded.HourglassBottom) {
-            Slider(value = sec, onValueChange = { sec = (it / 15).roundToInt() * 15f }, valueRange = 15f..300f, steps = 18,
+            "Shorter reacts sooner, but may pause when you look down." + if (s.asleepMode) "" else " Used by a schedule.", Icons.Rounded.HourglassBottom,
+            more = "Videos keep the screen on until then. With music the screen can go off first, and then the music plays on.") {
+            NamedSlider(value = sec, onValueChange = { sec = (it / 15).roundToInt() * 15f }, valueRange = 15f..300f, steps = 18,
                 onValueChangeFinished = { SettingsStore.update { it.copy(asleepSec = sec.roundToInt()) } })
         }
     }
@@ -197,7 +202,7 @@ fun UnfoldedGroup(s: Settings, status: Status, perms: Perms) = SettingsGroup("In
             Spacer(Modifier.height(8.dp))
             ChoiceGroup(
                 listOf(null to "Same", RotationMode.SYSTEM to "System", RotationMode.AUTO to "Auto",
-                    RotationMode.PORTRAIT to "Portrait", RotationMode.FACE to "Face"),
+                    RotationMode.PORTRAIT to "Portrait", RotationMode.FACE to "Follow face"),
                 s.unfoldedRotation,
                 { mode ->
                     // One system screen at a time: Face asks for the camera first, Modify system settings after that.
@@ -227,22 +232,23 @@ fun UnfoldedGroup(s: Settings, status: Status, perms: Perms) = SettingsGroup("In
 fun BatteryGroup(s: Settings, status: Status, visible: Boolean) = SettingsGroup("Battery guard", visible = visible, rows = buildList {
     add {
         SwitchRow("Pause camera checks to save battery",
-            "Below a battery level (unless charging). Hand presence still works. Heat protection is always on: when the phone gets hot, Awake checks less, then stops, and the history says why.",
-            s.batteryGuard, { v -> SettingsStore.update { it.copy(batteryGuard = v) } }, Icons.Rounded.BatterySaver)
+            "When the battery is low and not charging. Hand presence still works",
+            s.batteryGuard, { v -> SettingsStore.update { it.copy(batteryGuard = v) } }, Icons.Rounded.BatterySaver,
+            more = "Heat protection is always on: when the phone gets hot, Awake checks less, then stops, and the history says why.")
     }
     if (s.batteryGuard) add {
         var min by remember(s.minBattery) { mutableFloatStateOf(s.minBattery.toFloat()) }
         ControlRow("Lowest battery for the camera", "${min.roundToInt()}%", null, Icons.Rounded.Battery3Bar) {
-            Slider(value = min, onValueChange = { min = it }, valueRange = 5f..50f, steps = 8,
+            NamedSlider(value = min, onValueChange = { min = it }, valueRange = 5f..50f, steps = 8,
                 onValueChangeFinished = { SettingsStore.update { it.copy(minBattery = min.roundToInt()) } })
         }
     }
     if (status.running) add {
-        ActionRow("Camera use today",
+        InfoRow("Camera use today",
             "${status.cameraLooksToday} checks, ${secText(status.cameraSecondsToday)} in total" +
                 (status.battery?.let { " · battery $it%" } ?: "") +
                 (status.batteryGuardReason?.let { "\nPaused: $it" } ?: ""),
-            Icons.Rounded.PhotoCamera) {}
+            Icons.Rounded.PhotoCamera)
     }
 })
 
@@ -250,6 +256,9 @@ fun BatteryGroup(s: Settings, status: Status, visible: Boolean) = SettingsGroup(
 
 private val DayLetters = listOf(Calendar.SUNDAY to "S", Calendar.MONDAY to "M", Calendar.TUESDAY to "T",
     Calendar.WEDNESDAY to "W", Calendar.THURSDAY to "T", Calendar.FRIDAY to "F", Calendar.SATURDAY to "S")
+
+/** The week as this country starts it. */
+private fun weekFrom(first: Int) = DayLetters.indexOfFirst { it.first == first }.let { DayLetters.drop(it) + DayLetters.take(it) }
 
 internal fun daysText(days: Set<Int>) = when {
     days.size == 7 -> "Every day"
@@ -283,10 +292,11 @@ private fun TriggerEditor(label: String, t: Trigger, allowAsleep: Boolean, onCha
             TriggerKind.SUNRISE, TriggerKind.SUNSET -> {
                 var off by remember(t) { mutableFloatStateOf(t.minutes.toFloat()) }
                 val m = off.roundToInt()
-                Text(when { m == 0 -> "At ${t.kind.label.lowercase()}"; m > 0 -> "$m min after"; else -> "${-m} min before" },
+                val words = when { m == 0 -> "At ${t.kind.label.lowercase()}"; m > 0 -> "$m min after"; else -> "${-m} min before" }
+                Text(words,
                     style = MaterialTheme.typography.labelLarge, color = MaterialTheme.colorScheme.primary,
                     modifier = Modifier.padding(top = 8.dp))
-                Slider(value = off, onValueChange = { off = (it / 15).roundToInt() * 15f }, valueRange = -120f..120f, steps = 15,
+                NamedSlider(value = off, onValueChange = { off = (it / 15).roundToInt() * 15f }, valueRange = -120f..120f, steps = 15, named = "$label, from ${t.kind.label.lowercase()}" to words,
                     onValueChangeFinished = { onChange(t.copy(minutes = off.roundToInt())) })
             }
             TriggerKind.ASLEEP -> Hint("Ends when Falling asleep sees your eyes stay closed (this schedule turns that on). " +
@@ -310,7 +320,7 @@ private fun TriRow(label: String, v: Boolean?, locked: String? = null, onChange:
     Column(Modifier.padding(vertical = 6.dp)) {
         Text(label, style = MaterialTheme.typography.bodyLarge)
         Spacer(Modifier.height(4.dp))
-        ChoiceGroup(listOf(null to "As set", true to "On", false to "Off"), v, onChange, enabled = locked == null)
+        ChoiceGroup(listOf(null to "No change", true to "On", false to "Off"), v, onChange, enabled = locked == null)
         if (locked != null) Hint(locked)
     }
 }
@@ -320,7 +330,14 @@ internal fun ScheduleSheet(initial: Schedule, s: Settings, perms: Perms, onDismi
     var sc by remember { mutableStateOf(initial.settled()) }
     val isNew = s.schedules.none { it.id == initial.id }
     val usesSun = listOf(sc.start, sc.end).any { it.kind == TriggerKind.SUNRISE || it.kind == TriggerKind.SUNSET }
-    ModalBottomSheet(onDismissRequest = onDismiss, sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)) {
+    // Swiped away or tapped outside with changes: ask, with the sheet back in view.
+    val sheet = rememberModalBottomSheetState(skipPartiallyExpanded = true)
+    val scope = rememberCoroutineScope()
+    var leaving by remember { mutableStateOf(false) }
+    if (leaving) Confirm("Discard your changes?", "This schedule hasn't been saved.", "Discard", { leaving = false }, onDismiss)
+    ModalBottomSheet(onDismissRequest = {
+        if (sc == initial.settled()) onDismiss() else { leaving = true; scope.launch { sheet.show() } }
+    }, sheetState = sheet) {
         Column(Modifier.verticalScroll(rememberScrollState()).padding(horizontal = 24.dp).padding(bottom = 32.dp)) {
             Text(if (isNew) "New schedule" else "Edit schedule", style = MaterialTheme.typography.headlineSmall)
             Spacer(Modifier.height(12.dp))
@@ -330,7 +347,7 @@ internal fun ScheduleSheet(initial: Schedule, s: Settings, perms: Perms, onDismi
             if (usesSun) LocationRow(s)
             Text("Days it starts", style = MaterialTheme.typography.titleMedium, modifier = Modifier.padding(top = 8.dp))
             Row(Modifier.fillMaxWidth().padding(top = 8.dp), horizontalArrangement = Arrangement.SpaceBetween) {
-                DayLetters.forEach { (d, l) ->
+                remember { weekFrom(Calendar.getInstance().firstDayOfWeek) }.forEach { (d, l) ->
                     val dayName = remember(d) {
                         java.text.DateFormatSymbols.getInstance().weekdays[d] // full name for TalkBack, not "T"
                     }
@@ -340,24 +357,30 @@ internal fun ScheduleSheet(initial: Schedule, s: Settings, perms: Perms, onDismi
             }
             Text("While it's on", style = MaterialTheme.typography.titleMedium, modifier = Modifier.padding(top = 16.dp))
             val c = sc.changes
-            TriRow("Keep the screen on", c.keepOn) { sc = sc.copy(changes = c.copy(keepOn = it)) }
+            TriRow("Caffeinate", c.keepOn) { sc = sc.copy(changes = c.copy(keepOn = it)) }
             // Kept on anyway: what else would keep it on makes no difference meanwhile (your choices are remembered).
             val covered = if (c.keepOn == true) "Not needed: the schedule keeps the screen on by itself" else null
             TriRow("Eye presence", c.faceMode, covered) { sc = sc.copy(changes = c.copy(faceMode = it)) }
             TriRow("Pause when I fall asleep", c.asleepMode,
                 if (sc.end.kind == TriggerKind.ASLEEP) "On, because this schedule ends when you fall asleep" else null) { sc = sc.copy(changes = c.copy(asleepMode = it)) }
-            TriRow("Keep on while in my hand", c.heldMode, covered) { sc = sc.copy(changes = c.copy(heldMode = it)) }
+            TriRow("Keep on while I'm holding it", c.heldMode, covered) { sc = sc.copy(changes = c.copy(heldMode = it)) }
             TriRow("Keep on at certain angles", c.tiltMode, covered ?: if ((c.heldMode ?: s.heldMode) && s.ignoreResting)
-                "Not needed: \"Keep on while in my hand\" is on then, and covers every angle" else null) { sc = sc.copy(changes = c.copy(tiltMode = it)) }
+                "Not needed: \"Keep on while I'm holding it\" is on then, and covers every angle" else null) { sc = sc.copy(changes = c.copy(tiltMode = it)) }
             Column(Modifier.padding(vertical = 6.dp)) {
                 Text("Rotation", style = MaterialTheme.typography.bodyLarge)
                 Spacer(Modifier.height(4.dp))
-                ChoiceGroup(listOf(null to "As set", RotationMode.AUTO to "Auto", RotationMode.PORTRAIT to "Portrait",
-                    RotationMode.FACE to "Face"), c.rotation, { sc = sc.copy(changes = c.copy(rotation = it)) })
+                ChoiceGroup(listOf(null to "No change", RotationMode.AUTO to "Auto", RotationMode.PORTRAIT to "Portrait",
+                    RotationMode.FACE to "Follow face"), c.rotation, { sc = sc.copy(changes = c.copy(rotation = it)) })
             }
             Row(Modifier.fillMaxWidth().padding(top = 20.dp), horizontalArrangement = Arrangement.spacedBy(12.dp)) {
                 if (!isNew) OutlinedButton(onClick = {
-                    SettingsStore.update { st -> st.copy(schedules = st.schedules.filter { it.id != sc.id }) }
+                    val at = s.schedules.indexOfFirst { it.id == initial.id }
+                    val was = s.schedules[at]
+                    SettingsStore.update { st -> st.copy(schedules = st.schedules.filter { it.id != was.id }) }
+                    Undo.offer("Deleted ${was.name}") {
+                        SettingsStore.update { st -> if (st.schedules.any { it.id == was.id }) st
+                            else st.copy(schedules = st.schedules.toMutableList().apply { add(at.coerceIn(0, size), was) }) }
+                    }
                     onDismiss()
                 }) { Text("Delete") }
                 Spacer(Modifier.weight(1f))
@@ -389,11 +412,11 @@ private fun LocationRow(s: Settings) {
     }
     val launcher = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { ok -> if (ok) fetch() else failed = true }
     val (rise, set) = Sun.times(Calendar.getInstance(), s.lat, s.lon)
-    fun hm(m: Int) = "%d:%02d".format(m / 60, m % 60)
+    fun hm(m: Int) = Scheduler.describe(Trigger(TriggerKind.TIME, m))
     Surface(color = MaterialTheme.colorScheme.secondaryContainer, shape = RoundedCornerShape(20.dp), modifier = Modifier.fillMaxWidth().padding(top = 8.dp)) {
         Row(Modifier.padding(16.dp), verticalAlignment = Alignment.CenterVertically) {
             Column(Modifier.weight(1f)) {
-                Text(if (s.lat == null) "Location not set: using 6:00 and 18:00" else "Today: sunrise ${hm(rise)}, sunset ${hm(set)}",
+                Text(if (s.lat == null) "Location not set: using ${hm(6 * 60)} and ${hm(18 * 60)}" else "Today: sunrise ${hm(rise)}, sunset ${hm(set)}",
                     style = MaterialTheme.typography.bodyMedium)
                 if (failed) Text("Couldn't get a location. Try again with location on.", style = MaterialTheme.typography.bodySmall)
             }
@@ -542,10 +565,13 @@ With "Status broadcasts" on, Awake broadcasts dev.awake.STATE when what keeps th
 fun AutomationGroup(s: Settings) {
     var open by remember { mutableStateOf(false) }
     val clipboard = androidx.compose.ui.platform.LocalClipboardManager.current
+    var renewing by remember { mutableStateOf(false) }
+    if (renewing) Confirm("Make a new token?", "Macros that use the old one stop working until you paste the new one into them.", "New token",
+        { renewing = false }) { SettingsStore.update { it.copy(automationToken = dev.awake.newToken()) } }
     SettingsGroup("Automation", listOf {
         Column {
-            ActionRow("MacroDroid and Tasker", "Control Awake from your macros, and react when the screen is kept on",
-                Icons.Rounded.SmartToy, { ExpandArrow(open) }) { open = !open }
+            ExpandRow("MacroDroid and Tasker", "Control Awake from your macros, and react when the screen is kept on",
+                Icons.Rounded.SmartToy, open) { open = !open }
             Expanding(open) {
                 Surface(color = MaterialTheme.colorScheme.surfaceContainerHigh, shape = RoundedCornerShape(24.dp),
                     modifier = Modifier.padding(horizontal = 16.dp).padding(top = 2.dp).fillMaxWidth()) {
@@ -554,11 +580,13 @@ fun AutomationGroup(s: Settings) {
                         Text("Your token: ${s.automationToken}", style = MaterialTheme.typography.titleMedium, modifier = Modifier.padding(top = 12.dp))
                         Row(Modifier.padding(top = 8.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                             FilledTonalButton({ clipboard.setText(androidx.compose.ui.text.AnnotatedString(s.automationToken)) }) { Text("Copy token") }
-                            OutlinedButton({ SettingsStore.update { it.copy(automationToken = dev.awake.newToken()) } }) { Text("New token") }
+                            OutlinedButton({ renewing = true }) { Text("New token") }
                         }
-                        Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.padding(top = 8.dp)) {
+                        Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.padding(top = 8.dp)
+                            .toggleable(s.stateBroadcast, role = Role.Switch) { v -> SettingsStore.update { it.copy(stateBroadcast = v) } }
+                            .padding(vertical = 8.dp)) {
                             Text("Status broadcasts", style = MaterialTheme.typography.bodyLarge, modifier = Modifier.weight(1f))
-                            Switch(s.stateBroadcast, { v -> SettingsStore.update { it.copy(stateBroadcast = v) } })
+                            Switch(s.stateBroadcast, null)
                         }
                         Row(Modifier.padding(top = 8.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                             FilledTonalButton({ clipboard.setText(androidx.compose.ui.text.AnnotatedString("dev.awake.COMMAND")) }) { Text("Copy action") }
@@ -657,15 +685,15 @@ fun IslandGroup(s: Settings) {
         } else null,
         {
             Column {
-                ActionRow("Icons and what they mean", "The icon shows why the screen is on, in the status bar and the Island",
-                    Icons.Rounded.Interests, { ExpandArrow(legend) }) { legend = !legend }
+                ExpandRow("Icons and what they mean", "The icon shows why the screen is on, in the status bar and the Island",
+                    Icons.Rounded.Interests, legend) { legend = !legend }
                 Expanding(legend) { StatusIconLegend() }
             }
         },
         {
             Column {
-                ActionRow("How to set it up", "Install, approve in Essentials, token, and making the buttons work",
-                    Icons.Rounded.Help, { ExpandArrow(open) }) { open = !open }
+                ExpandRow("How to set it up", "Install, approve in Essentials, token, and making the buttons work",
+                    Icons.Rounded.Help, open) { open = !open }
                 Expanding(open) {
                 Surface(color = MaterialTheme.colorScheme.surfaceContainerHigh, shape = RoundedCornerShape(24.dp),
                     modifier = Modifier.padding(horizontal = 16.dp).padding(top = 2.dp).fillMaxWidth()) {
@@ -722,6 +750,12 @@ fun BackupGroup() {
                 toast("Settings restored. Permissions aren't part of a backup: allow them again in Settings → Permissions.")
             } else toast("That file isn't an Awake settings backup")
         }
+    }
+    // Both replace everything set up here, so ask first.
+    var restoring by remember { mutableStateOf<(() -> Unit)?>(null) }
+    restoring?.let { go ->
+        Confirm("Replace all your settings?", "Everything you've set up in Awake now, schedules and app rules too, is replaced by the backup. This can't be undone.",
+            "Replace", { restoring = null }, go)
     }
     val s by SettingsStore.flow.collectAsState()
     var last by remember { mutableLongStateOf(dev.awake.CloudBackup.lastBackup(context)) }
@@ -792,7 +826,7 @@ fun BackupGroup() {
         {
             ActionRow("Restore from Google Drive", "Replaces all your settings with the backup in Drive", Icons.Rounded.CloudDownload) {
                 if (busy != null) return@ActionRow
-                scope.launch {
+                restoring = { scope.launch {
                     busy = "Restoring…"
                     dev.awake.DriveBackup.restore(context)
                         .onSuccess { found ->
@@ -800,7 +834,7 @@ fun BackupGroup() {
                             else toast("There's no backup in Google Drive yet")
                         }.onFailure { toast("Couldn't restore: ${it.message}") }
                     busy = null; refreshDrive()
-                }
+                } }
             }
         },
         {
@@ -813,8 +847,7 @@ fun BackupGroup() {
         {
             SwitchRow("Include in your phone's Google backup",
                 if (!s.cloudBackup) "Off: left out of Android's own backup"
-                else "Android's phone-wide backup (if it's on) saves Awake's settings about once a day and restores them " +
-                    "on reinstall or a new phone. " +
+                else "For when you reinstall Awake or get a new phone. " +
                     if (last > 0) "Last: " + fmt.format(Date(last)) else "Not backed up since this install.",
                 s.cloudBackup, { v -> SettingsStore.update { it.copy(cloudBackup = v) } }, Icons.Rounded.Backup)
         },
@@ -830,7 +863,7 @@ fun BackupGroup() {
         },
         {
             ActionRow("Restore settings", "Replaces all your settings with a backup", Icons.Rounded.Restore) {
-                load.launch(arrayOf("application/json", "text/plain", "application/octet-stream"))
+                restoring = { load.launch(arrayOf("application/json", "text/plain", "application/octet-stream")) }
             }
         },
     ))
@@ -839,7 +872,7 @@ fun BackupGroup() {
 
 /** Every status icon, highest priority first (the first that applies is shown). Kept in step with AwakeService.stateIcon. */
 private val StatusIcons = listOf(
-    Triple(dev.awake.R.drawable.ic_coffee, "Caffeinate on", "You turned on the keep-on button. Everything else rests"),
+    Triple(dev.awake.R.drawable.ic_coffee, "Caffeinate on", "You turned on Caffeinate. Everything else rests"),
     Triple(dev.awake.R.drawable.ic_snooze, "About to sleep", "Dimming: touch the screen or look at it to keep it on"),
     Triple(dev.awake.R.drawable.ic_sleep, "Sleeps normally", "Nothing is keeping the screen on"),
     Triple(dev.awake.R.drawable.ic_face, "App rule: following face", "A keep-on rule with Follow face, and it sees you"),

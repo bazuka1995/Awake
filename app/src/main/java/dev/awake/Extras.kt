@@ -132,7 +132,8 @@ object Scheduler {
     }.timeInMillis
 
     fun describe(t: Trigger): String = when (t.kind) {
-        TriggerKind.TIME -> "%d:%02d".format(t.minutes / 60, t.minutes % 60)
+        // As the phone shows times (10:00 PM or 22:00).
+        TriggerKind.TIME -> java.text.DateFormat.getTimeInstance(java.text.DateFormat.SHORT).format(java.util.GregorianCalendar(2026, 0, 1, t.minutes / 60, t.minutes % 60).time)
         TriggerKind.SUNRISE, TriggerKind.SUNSET -> t.kind.label + when {
             t.minutes > 0 -> " + ${t.minutes} min"
             t.minutes < 0 -> " − ${-t.minutes} min"

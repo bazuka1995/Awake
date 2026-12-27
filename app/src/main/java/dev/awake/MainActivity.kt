@@ -197,6 +197,15 @@ class MainActivity : ComponentActivity() {
             }
         }
 
+        val snackbar = remember { SnackbarHostState() }
+        LaunchedEffect(Unit) {
+            // Only the last one can be undone: a new one replaces what's showing.
+            for (o in Undo.offers) {
+                snackbar.currentSnackbarData?.dismiss()
+                launch { if (snackbar.showSnackbar(o.text, "Undo", duration = SnackbarDuration.Long) == SnackbarResult.ActionPerformed) o.undo() }
+            }
+        }
+
         // The floating pill hides while you scroll down, and comes back when you scroll up,
         // reach the bottom of the page, or change tab.
         val pillShown = remember { mutableStateOf(true) }
@@ -215,6 +224,8 @@ class MainActivity : ComponentActivity() {
         Box(
             Modifier.fillMaxSize().background(MaterialTheme.colorScheme.surfaceContainer).nestedScroll(pillScroll)
         ) {
+            // A Box doesn't set the text colour like a Surface does: without this, titles are black in dark mode too.
+            CompositionLocalProvider(LocalContentColor provides MaterialTheme.colorScheme.onSurface, LocalPerms provides perms) {
             val effects = MaterialTheme.motionScheme.defaultEffectsSpec<Float>()
             // On a page inside Settings a swipe goes back to its overview, not to the next tab.
             HorizontalPager(state = pager, beyondViewportPageCount = 1,
@@ -241,6 +252,8 @@ class MainActivity : ComponentActivity() {
                     if (it == Tab.App && tab == Tab.App) settingsPage = null
                     scope.launch { pager.animateScrollToPage(it.ordinal) }
                 })
+            }
+            SnackbarHost(snackbar, Modifier.align(Alignment.BottomCenter).navigationBarsPadding().padding(bottom = 88.dp).widthIn(max = 600.dp))
             }
         }
     }
@@ -299,7 +312,12 @@ private fun PillItem(tab: Tab, selected: Boolean, onClick: () -> Unit) {
                 enter = expandHorizontally(spatial) + fadeIn(),
                 exit = shrinkHorizontally(spatial) + fadeOut(),
             ) {
-                Text(tab.label, style = MaterialTheme.typography.labelLarge, maxLines = 1, modifier = Modifier.padding(start = 8.dp))
+                // Six tabs only just fit, so the label doesn't grow with large text; the page's title says the same and does.
+                val density = androidx.compose.ui.platform.LocalDensity.current
+                CompositionLocalProvider(androidx.compose.ui.platform.LocalDensity provides
+                    androidx.compose.ui.unit.Density(density.density, minOf(1f, density.fontScale))) {
+                    Text(tab.label, style = MaterialTheme.typography.labelLarge, maxLines = 1, modifier = Modifier.padding(start = 8.dp))
+                }
             }
         }
     }

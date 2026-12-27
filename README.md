@@ -3,10 +3,10 @@ An Android app to stop your phone from going to sleep. It combines the ideas beh
 
 ## Tabs (the floating pill at the bottom, or swipe left and right)
 
-Each tab starts with a status card and a "Right now" card that shows what that section is seeing and deciding. Tap the status card to see the history. Its Copy button copies it as plain text (with the "Why it turned off" filter, just those entries), to paste into a chat or bug report.
+Each tab starts with a status card and a "Right now" card that shows what that section is seeing and deciding (sensor readings are under its Details). Unfolded, those sit on the left with the settings beside them. Longer explanations are behind *Learn more*. Deleting a preset, schedule or app rule, and *Turn everything off*, can be undone for a few seconds; clearing the history, restoring a backup and making a new token ask first. Tap the status card to see the history. Its Copy button copies it as plain text (with the "Why it turned off" filter, just those entries), to paste into a chat or bug report.
 
 - **Eyes (Eye presence)**
-  - **Caffeinate**: a big keep-on button with an optional timer (15 min to 2 h), and "keep on while charging". While it's on it is the only thing shown as keeping the screen on, and the angle, hand and face checks rest to save battery. By default it ends (with its timer) when you turn the screen off, and when Falling asleep sees you nod off; both can be changed in Settings.
+  - **Caffeinate**: a big button that keeps the screen on, with an optional timer (15 min to 2 h), and "keep on while charging". While it's on it is the only thing shown as keeping the screen on, and the angle, hand and face checks rest to save battery. By default it ends (with its timer) when you turn the screen off, and when Falling asleep sees you nod off; both can be changed in Settings.
   - *Keep on while I'm looking*: the front camera checks for your face every few seconds (2 s to 5 min), optionally only when your eyes are open. Touching the screen also counts as being there, so the camera isn't used while you're scrolling. When it's too dark for the camera, it can fall back to Hand presence. If another app keeps the screen on (a video playing to an empty room) and it doesn't see you, it checks less and less often, down to once a minute, until it sees you or you touch the screen. If another app is using the camera, the Right now card says so and it tries again shortly.
   - *Dim first*: before the screen goes off, it fades darker for a few seconds, timed to when the phone's own screen timeout would end after your last touch (so not while you've just been scrolling). If the camera is allowed, it first looks for you once and only dims if it doesn't see you, so a phone on a stand or flat on a table that Hand presence lets go of stays on while you watch it. Touch the screen or look at it to keep it on; if it sees you, it stays on while you keep looking.
   - *Pause when I fall asleep*: while a video or music plays and you're holding the phone, if your eyes stay closed for the time you set (seen closed twice in a row, so a blink doesn't count), it pauses playback and lets the screen sleep. Never with the phone resting on a table or bedside, or with the screen off.
@@ -41,7 +41,7 @@ All the rules work together: the screen stays on if any one of them says so. Whe
 
 ## Quick Settings tiles and widget
 
-- Tiles: **Caffeinate** (keep-on button), **Rotation** (cycles the modes) and **Eye presence**. While the shade is open they follow changes made anywhere else (the app, the widget, the notification, automation).
+- Tiles: **Caffeinate**, **Rotation** (cycles the modes) and **Eye presence**. While the shade is open they follow changes made anywhere else (the app, the widget, the notification, automation).
 - If the camera isn't allowed yet, the Eye presence tile and the widget's Eyes button open Awake to ask for it, then turn Eye presence on.
 - A home screen widget shows what's keeping the screen on, with Keep on, Eyes and Rotation buttons. Made taller, it also shows the rotation and when it last saw your face; made narrower, the buttons show icons only.
 

@@ -1167,7 +1167,7 @@ class AwakeService : LifecycleService() {
         val note = when {
             !screen.canOverlay && rotationMode != RotationMode.SYSTEM -> StatusNote.OVERLAY
             rulesLive && !apps.permitted -> StatusNote.USAGE
-            s.needsCamera && !hasCameraPermission -> "Camera permission is needed for face features."
+            s.needsCamera && !hasCameraPermission -> StatusNote.CAMERA
             // Camera trouble only matters while a face feature wants it (not after they're switched off, nor for Dim
             // first's single look, which just dims without it).
             s.needsCamera -> cameraNote

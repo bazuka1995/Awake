@@ -10,6 +10,16 @@ class SettingsClashTest {
     private fun schedule(c: Overrides, end: TriggerKind = TriggerKind.TIME, on: Boolean = true) =
         Schedule("1", "Test", enabled = on, end = Trigger(end), changes = c)
 
+    @Test fun turningEverythingOffCanBeUndone() {
+        val on = Settings(keepOn = true, timerEndsAt = 5, whileCharging = true, tiltMode = true, heldMode = true, faceMode = true,
+            asleepMode = true, rotation = RotationMode.FACE, unfoldedKeepOn = true, unfoldedRotation = RotationMode.AUTO,
+            appRulesOn = true, schedulesOn = true, schedules = listOf(schedule(Overrides())))
+        assertFalse(on.allOff().copy(statusNotification = false).needsService)
+        assertEquals(on, on.allOff().switchesFrom(on))
+        // Something changed in between stays changed.
+        assertEquals(40, on.allOff().copy(minBattery = 40).switchesFrom(on).minBattery)
+    }
+
     @Test fun holdingItCoversTheAngle() {
         assertTrue(Settings(heldMode = true).angleCovered)
         assertFalse(Settings(heldMode = false).angleCovered)

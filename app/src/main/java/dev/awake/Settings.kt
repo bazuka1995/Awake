@@ -230,6 +230,11 @@ data class Settings(
     fun allOff() = copy(keepOn = false, timerEndsAt = 0, whileCharging = false, tiltMode = false, heldMode = false,
         faceMode = false, rotation = RotationMode.SYSTEM, appRulesOn = false, asleepMode = false,
         unfoldedKeepOn = false, unfoldedRotation = null, schedulesOn = false)
+
+    /** Undoes [allOff]: everything it switches off, as it was in [s]. Anything else stays as it is now. */
+    fun switchesFrom(s: Settings) = copy(keepOn = s.keepOn, timerEndsAt = s.timerEndsAt, whileCharging = s.whileCharging,
+        tiltMode = s.tiltMode, heldMode = s.heldMode, faceMode = s.faceMode, rotation = s.rotation, appRulesOn = s.appRulesOn,
+        asleepMode = s.asleepMode, unfoldedKeepOn = s.unfoldedKeepOn, unfoldedRotation = s.unfoldedRotation, schedulesOn = s.schedulesOn)
 }
 
 object SettingsStore {
@@ -529,7 +534,8 @@ val BuiltInPresets = listOf(
 /** Status-card notes that a tab also explains: the tab leaves its own out while the card shows the same one. */
 object StatusNote {
     const val OVERLAY = "Allow \"Display over other apps\" for rotation control."
-    const val USAGE = "Allow \"Usage access\" in Settings → Permissions so app rules know which app is open."
+    const val USAGE = "Allow \"Usage access\" so app rules know which app is open."
+    const val CAMERA = "Allow the camera for face features."
 }
 
 /** Live readings published by the service for the UI. */

@@ -104,6 +104,8 @@ fun AppsScreen(s: Settings, status: Status, perms: Perms) = Page("Apps", status,
     val context = LocalContext.current
     var editingApp by remember { mutableStateOf<String?>(null) }
     var editingPreset by remember { mutableStateOf<String?>(null) }
+    // A new preset is only kept once something in it is chosen.
+    var draft by remember { mutableStateOf<Preset?>(null) }
     var pickingSingle by remember { mutableStateOf(false) }
 
     // Changing a rule to Follow face needs the camera (other edits to a Face rule don't ask again).
@@ -112,8 +114,8 @@ fun AppsScreen(s: Settings, status: Status, perms: Perms) = Page("Apps", status,
     }
 
     // Unless the status card above already says so (it shows one note at a time, so only when it's this one).
-    NoteCard("App rules need \"Usage access\" to know which app is open. Allow it in Settings → Permissions.",
-        visible = s.appRulesOn && !perms.usageAccess && status.note != StatusNote.USAGE)
+    NoteCard("App rules need \"Usage access\" to know which app is open.",
+        visible = s.appRulesOn && !perms.usageAccess && status.note != StatusNote.USAGE, action = perms.askUsageAccess)
     SettingsGroup(null, listOf {
         SwitchRow("App rules", "While one of these apps is open, its rule wins. Leaving the app puts things back.",
             s.appRulesOn, { v -> SettingsStore.update { it.copy(appRulesOn = v) } }, Icons.Rounded.Apps)
@@ -131,7 +133,7 @@ fun AppsScreen(s: Settings, status: Status, perms: Perms) = Page("Apps", status,
                     ) {
                         Column(Modifier.weight(1f)) {
                             Text(p.name, style = MaterialTheme.typography.titleMedium)
-                            Text("${ruleSummary(p.rule)} · ${p.apps.size} apps", style = MaterialTheme.typography.bodyMedium,
+                            Text("${ruleSummary(p.rule)} · ${p.apps.size} ${if (p.apps.size == 1) "app" else "apps"}", style = MaterialTheme.typography.bodyMedium,
                                 color = MaterialTheme.colorScheme.onSurfaceVariant)
                             Spacer(Modifier.height(8.dp))
                             Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
@@ -141,7 +143,7 @@ fun AppsScreen(s: Settings, status: Status, perms: Perms) = Page("Apps", status,
                             }
                         }
                         if (status.foregroundApp in p.apps && status.foregroundApp !in s.appRules) {
-                            Text("Open", style = MaterialTheme.typography.labelLarge, color = MaterialTheme.colorScheme.primary)
+                            Text("Open now", style = MaterialTheme.typography.labelLarge, color = MaterialTheme.colorScheme.primary)
                         }
                         Icon(Icons.Rounded.ChevronRight, null)
                     }
@@ -162,9 +164,8 @@ fun AppsScreen(s: Settings, status: Status, perms: Perms) = Page("Apps", status,
         }
         add {
             ActionRow("New preset", "Your own group of apps with one shared rule", Icons.Rounded.CreateNewFolder) {
-                val id = "custom-" + System.currentTimeMillis()
-                SettingsStore.setPreset(Preset(id, "My apps", AppRule(RotationMode.AUTO), emptySet()))
-                editingPreset = id
+                draft = Preset("custom-" + System.currentTimeMillis(), "My apps", AppRule(RotationMode.AUTO), emptySet())
+                editingPreset = draft?.id
             }
         }
     })
@@ -188,7 +189,7 @@ fun AppsScreen(s: Settings, status: Status, perms: Perms) = Page("Apps", status,
                                 style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
                         }
                         if (status.foregroundApp == pkg) {
-                            Text("Open", style = MaterialTheme.typography.labelLarge, color = MaterialTheme.colorScheme.primary)
+                            Text("Open now", style = MaterialTheme.typography.labelLarge, color = MaterialTheme.colorScheme.primary)
                         }
                         Icon(Icons.Rounded.ChevronRight, null)
                     }
@@ -198,9 +199,7 @@ fun AppsScreen(s: Settings, status: Status, perms: Perms) = Page("Apps", status,
         add { ActionRow("Add an app", "A rule for one app; it overrides any preset the app is in", Icons.Rounded.Add) { pickingSingle = true } }
     })
     Text(
-        "Follow face rotates when you turn the phone, like auto-rotate, but stays portrait when you lie on your side " +
-            "with the phone upright. Video apps keep the screen on themselves while playing, so the Video preset " +
-            "leaves keep-on off and a paused video can still sleep.",
+        "Video apps keep the screen on by themselves while playing, so the Video preset doesn't: a paused video can still sleep.",
         style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant,
         modifier = Modifier.padding(horizontal = 32.dp, vertical = 12.dp),
     )
@@ -213,14 +212,32 @@ fun AppsScreen(s: Settings, status: Status, perms: Perms) = Page("Apps", status,
             title = { Text(labelOf(context, pkg)) },
             text = { RuleEditor(rule) { r -> save(r, s.appRules[pkg]) { SettingsStore.setRule(pkg, r) } } },
             confirmButton = { TextButton(onClick = { editingApp = null }) { Text("Done") } },
-            dismissButton = { TextButton(onClick = { SettingsStore.setRule(pkg, null); editingApp = null }) { Text("Remove") } },
+            dismissButton = {
+                TextButton(onClick = {
+                    editingApp = null
+                    SettingsStore.setRule(pkg, null)
+                    Undo.offer("Removed the rule for ${labelOf(context, pkg)}") { SettingsStore.setRule(pkg, rule) }
+                }) { Text("Remove rule") }
+            },
         )
     }
     editingPreset?.let { id ->
-        val p = s.presets.firstOrNull { it.id == id }
+        val kept = s.presets.firstOrNull { it.id == id }
+        val p = kept ?: draft?.takeIf { it.id == id }
         if (p == null) editingPreset = null
         else PresetSheet(p, s, onSave = { np -> save(np.rule, p.rule) { SettingsStore.setPreset(np) } },
-            onDelete = { SettingsStore.removePreset(id); editingPreset = null }, onDismiss = { editingPreset = null })
+            onDelete = if (kept == null) null else {
+                {
+                    val at = s.presets.indexOf(kept)
+                    editingPreset = null; draft = null
+                    SettingsStore.removePreset(id)
+                    // Back in its old place: an app in two presets follows the first.
+                    Undo.offer("Deleted ${kept.name}") {
+                        SettingsStore.update { st -> if (st.presets.any { it.id == id }) st
+                            else st.copy(presets = st.presets.toMutableList().apply { add(at.coerceIn(0, size), kept) }) }
+                    }
+                }
+            }, onDismiss = { editingPreset = null; draft = null })
     }
     if (pickingSingle) {
         AppPicker(
@@ -247,14 +264,14 @@ private fun RuleEditor(rule: AppRule, onChange: (AppRule) -> Unit) {
         // The notification's Rotate button can also set a rule to System: shown then, so something is picked.
         val options = listOfNotNull<Pair<RotationMode?, String>>(
             null to "Default", (RotationMode.SYSTEM to "System").takeIf { rule.rotation == RotationMode.SYSTEM },
-            RotationMode.AUTO to "Auto", RotationMode.PORTRAIT to "Portrait", RotationMode.FACE to "Face",
+            RotationMode.AUTO to "Auto", RotationMode.PORTRAIT to "Portrait", RotationMode.FACE to "Follow face",
         )
         ChoiceGroup(options, rule.rotation, { onChange(rule.copy(rotation = it)) })
         Text(
             when (rule.rotation) {
                 null -> "Uses the rotation from the Rotate tab."
                 RotationMode.SYSTEM -> "Leaves rotation alone."
-                RotationMode.AUTO -> "Turns the screen with the phone, like your MacroDroid flow."
+                RotationMode.AUTO -> "Turns the screen with the phone."
                 RotationMode.PORTRAIT -> "Always portrait."
                 RotationMode.FACE -> "Rotates when you turn the phone, but stays the right way up for your eyes lying on your side."
             },
@@ -263,20 +280,20 @@ private fun RuleEditor(rule: AppRule, onChange: (AppRule) -> Unit) {
         Row(
             verticalAlignment = Alignment.CenterVertically,
             modifier = Modifier.fillMaxWidth().clip(RoundedCornerShape(16.dp))
-                .clickable { onChange(rule.copy(keepOn = !rule.keepOn)) }.padding(vertical = 8.dp),
+                .toggleable(rule.keepOn, role = Role.Switch) { onChange(rule.copy(keepOn = it)) }.padding(vertical = 8.dp),
         ) {
             Column(Modifier.weight(1f)) {
                 Text("Keep screen on", style = MaterialTheme.typography.titleSmall)
                 Text("Whenever the app is open", style = MaterialTheme.typography.bodySmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant)
             }
-            Switch(checked = rule.keepOn, onCheckedChange = { onChange(rule.copy(keepOn = it)) })
+            Switch(checked = rule.keepOn, onCheckedChange = null)
         }
     }
 }
 
 @Composable
-private fun PresetSheet(p: Preset, s: Settings, onSave: (Preset) -> Unit, onDelete: () -> Unit, onDismiss: () -> Unit) {
+private fun PresetSheet(p: Preset, s: Settings, onSave: (Preset) -> Unit, onDelete: (() -> Unit)?, onDismiss: () -> Unit) {
     val context = LocalContext.current
     var name by remember(p.id) { mutableStateOf(p.name) }
     var adding by remember { mutableStateOf(false) }
@@ -302,14 +319,14 @@ private fun PresetSheet(p: Preset, s: Settings, onSave: (Preset) -> Unit, onDele
                         if (other != null) Text("Uses $other instead", style = MaterialTheme.typography.bodySmall,
                             color = MaterialTheme.colorScheme.error)
                     }
-                    IconButton(onClick = { onSave(p.copy(apps = p.apps - pkg)) }) { Icon(Icons.Rounded.Close, "Remove") }
+                    IconButton(onClick = { onSave(p.copy(apps = p.apps - pkg)) }) { Icon(Icons.Rounded.Close, "Remove " + labelOf(context, pkg)) }
                 }
             }
             Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                 FilledTonalButton(onClick = { adding = true }) {
                     Icon(Icons.Rounded.Add, null); Spacer(Modifier.width(8.dp)); Text("Add apps")
                 }
-                TextButton(onClick = onDelete) { Text("Delete preset") }
+                if (onDelete != null) TextButton(onClick = onDelete) { Text("Delete preset") }
             }
         }
     }
