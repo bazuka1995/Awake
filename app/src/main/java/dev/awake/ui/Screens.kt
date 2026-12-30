@@ -918,6 +918,15 @@ private fun DiagnosticsGroup(s: Settings) {
                 }
             }
         },
+        {
+            ActionRow("Copy recent", "Only the latest part of the log, to paste into a chat right after something went wrong",
+                Icons.Rounded.ContentCopy) {
+                dev.awake.Diag.copyRecent(context, aboutForLog(context, s)) { kb ->
+                    android.widget.Toast.makeText(context, if (kb != null) "Copied the latest $kb KB" else "Couldn't copy the log",
+                        android.widget.Toast.LENGTH_SHORT).show()
+                }
+            }
+        },
         if (diagKb > 0 && !s.diagnostics) {
             {
                 ActionRow("Delete the diagnostics log", "${diagKb} KB", Icons.Rounded.Delete) {

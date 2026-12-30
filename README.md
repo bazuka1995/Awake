@@ -36,6 +36,7 @@ Each tab starts with a status card and a "Right now" card that shows what that s
   - *MacroDroid / Tasker* commands, the history, and "turn everything off".
   - *Record diagnostics* (Advanced): keeps a detailed log of every camera look and how the phone was turned in a file on the phone (up to 2 MB), for finding out later why something happened. History entries are copied into it too, for context.
   - *Share the log* (Advanced): sends the history and any recorded diagnostics as one text file to an app you choose. It names the apps you used and when, but holds no tokens, accounts or location. Over USB, `adb shell run-as dev.awake cat files/diagnostics.txt` still works.
+  - *Copy recent* (Advanced): copies the latest part of the same log (about 100 KB) to paste into a chat. All of it can be too large to copy.
 
 All the rules work together: the screen stays on if any one of them says so. Where one setting makes another pointless, the other can't be switched on meanwhile, and says why: *Angle* and *In your hand* (which works at any angle; both are fine with "Not when resting on a surface" off), *In the dark* while *In your hand* is on, and Eye, Hand and Angle in a schedule that keeps the screen on itself. A schedule that ends when you fall asleep always has Falling asleep on.
 

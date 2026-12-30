@@ -276,18 +276,61 @@ object Diag {
         }
     }
 
+    /**
+     * Copies [about] and the latest part of the log, to paste into a chat. All of it can be 2 MB, and Android refuses
+     * to copy more than about 1 MB (at two bytes a letter). Main thread; [done] gets the size in KB there, or null if
+     * it didn't work.
+     */
+    fun copyRecent(c: Context, about: String, done: (Int?) -> Unit) {
+        val history = EventLog.entries.value
+        val main = android.os.Handler(android.os.Looper.getMainLooper())
+        writer.execute {
+            val text = runCatching {
+                recentReport(about, history, listOf("diagnostics.old.txt", "diagnostics.txt").map { java.io.File(c.filesDir, it) })
+            }.onFailure { android.util.Log.w("Awake", "making the log to copy failed", it) }.getOrNull()
+            main.post {
+                val copied = text != null && runCatching {
+                    c.getSystemService(android.content.ClipboardManager::class.java)
+                        .setPrimaryClip(android.content.ClipData.newPlainText("Awake log", text))
+                }.isSuccess
+                done(if (copied && text != null) (text.length + 1023) / 1024 else null)
+            }
+        }
+    }
+
+    /** The report of [writeReport] with only the latest whole lines of each part, together at most about [limit] letters. */
+    internal fun recentReport(about: String, history: List<LogEntry>, files: List<java.io.File>, limit: Int = COPY_LIMIT): String {
+        val full = java.io.StringWriter().also { writeReport(it, about, history, files) }.toString()
+        val split = full.lastIndexOf("\n=== Diagnostics\n")
+        val start = full.indexOf("=== History\n") + "=== History\n".length
+        val recorded = full.substring(split + "\n=== Diagnostics\n".length)
+        // Recorded diagnostics hold the history too, so its own list only gets a fifth, or whatever they leave free.
+        val list = latest(full.substring(start, split), maxOf(limit / 5, limit - recorded.length))
+        return full.substring(0, start) + list + "\n=== Diagnostics\n" + latest(recorded, limit - list.length)
+    }
+
+    /** The end of [text], from the start of a line. */
+    private fun latest(text: String, limit: Int): String {
+        if (text.length <= limit) return text
+        val line = text.indexOf('\n', text.length - limit - 1) + 1
+        return "(older lines left out)\n" + text.substring(line)
+    }
+
+    private const val COPY_LIMIT = 100_000
+
     /** The history names the Google account you back up to: nobody you share a log with needs that. */
     private val EMAIL = Regex("""[^\s@]+@[^\s@]+""")
+    internal fun withoutEmails(text: String) = text.replace(EMAIL, "(email)")
 
     /** Oldest first throughout, so it reads in the order things happened. [history] is newest first, as it's kept. */
     internal fun writeReport(out: java.io.Writer, about: String, history: List<LogEntry>, files: List<java.io.File>) {
         val time = java.text.SimpleDateFormat("MM-dd HH:mm:ss", java.util.Locale.US)
         out.write("$about\n\n=== History\n")
-        history.asReversed().forEach { out.write("${time.format(java.util.Date(it.at))} ${it.kind}: ${it.text.replace(EMAIL, "(email)")}\n") }
+        history.asReversed().forEach { out.write("${time.format(java.util.Date(it.at))} ${it.kind}: ${withoutEmails(it.text)}\n") }
         out.write("\n=== Diagnostics\n")
         val kept = files.filter { it.length() > 0 }
         if (kept.isEmpty()) out.write("(nothing recorded)\n")
-        kept.forEach { f -> f.forEachLine { out.write(it.replace(EMAIL, "(email)") + "\n") } }
+        kept.forEach { f -> f.forEachLine { out.write(withoutEmails(it) + "\n") } }
     }
 }
 

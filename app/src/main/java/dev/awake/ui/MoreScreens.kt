@@ -102,7 +102,7 @@ fun HistorySheet(onDismiss: () -> Unit) {
             // Plain text, oldest first, of what's shown: to paste into a chat or a bug report.
             TextButton(onClick = {
                 val stamp = java.text.SimpleDateFormat("yyyy-MM-dd HH:mm:ss", java.util.Locale.ROOT)
-                val text = shown.asReversed().joinToString("\n") { "${stamp.format(Date(it.at))} ${it.kind} ${it.text}" }
+                val text = shown.asReversed().joinToString("\n") { "${stamp.format(Date(it.at))} ${it.kind} ${dev.awake.Diag.withoutEmails(it.text)}" }
                 clipboard.setText(androidx.compose.ui.text.AnnotatedString(text))
                 android.widget.Toast.makeText(context, "Copied ${shown.size} entries", android.widget.Toast.LENGTH_SHORT).show()
             }, enabled = shown.isNotEmpty()) { Text("Copy") }

@@ -31,6 +31,24 @@ class LogReportTest {
         assertEquals(2, text.split("signed in as (email)").size - 1)
     }
 
+    /** A full log is too large for Android to copy: the newest whole lines of both parts are kept, and the settings. */
+    @Test fun copiesOnlyTheLatestPart() {
+        val file = folder.newFile("big").apply { writeText((1..50_000).joinToString("") { "line $it of the log\n" }) }
+        val history = (1_000 downTo 1).map { LogEntry(it * 1_000L, LogKind.INFO, "entry $it by some.one@example.com " + "x".repeat(60)) }
+        val text = Diag.recentReport("Awake 1.0", history, listOf(file))
+        assertTrue("${text.length}", text.length in 95_000..101_000)
+        assertTrue(text.startsWith("Awake 1.0\n\n=== History\n(older lines left out)\n01-01 "))
+        assertTrue("entry 1000 by (email)" in text && "entry 1 by" !in text && "example" !in text)
+        assertTrue(Regex("=== Diagnostics\n\\(older lines left out\\)\nline \\d+ of the log\n").containsMatchIn(text))
+        assertTrue(text.endsWith("line 50000 of the log\n"))
+    }
+
+    @Test fun copiesAllOfASmallLog() {
+        val file = folder.newFile("small").apply { writeText("one\n") }
+        val history = listOf(LogEntry(1_000, LogKind.APP, "opened"))
+        assertEquals(report(history, listOf(file)), Diag.recentReport("Awake 1.0", history, listOf(file)))
+    }
+
     @Test fun saysSoWithoutDiagnostics() =
         assertTrue(report(emptyList(), listOf(java.io.File(folder.root, "missing"))).endsWith("(nothing recorded)\n"))
 }
