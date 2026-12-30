@@ -507,7 +507,7 @@ class AwakeService : LifecycleService() {
         val head = kotlin.math.abs(angleBetween(turn, r.headAngle + r.roll))
         val seen = cameraToScreen(r.headAngle)
         if (head > HEAD_TURNED_DEG && r.headSure) {
-            if (headAngle == null) headAngle = seen
+            if (headAngle == null && HeadRules.oneLookIsEnough(seen)) headAngle = seen
             if (seen == headAngle) {
                 if (!headWithPhone) EventLog.add(LogKind.ROTATE, "Your head is turned with the phone (${head.toInt()}°): holding the screen")
                 headWithPhone = true
@@ -710,8 +710,17 @@ class AwakeService : LifecycleService() {
         if (r.found) {
             eyesOpen = r.eyesOpen
             // Only while Follow face is in effect (it starts fresh whenever it comes back into effect).
-            if (faceModeWasOn) updateHead(cameraToScreen(r.headAngle), r.headSure, now)
-            if (faceModeWasOn) checkHeadWithPhone(r, now)
+            if (faceModeWasOn) {
+                val seen = cameraToScreen(r.headAngle)
+                val gravity = uprightGravityAngle()
+                if (HeadRules.isImpossible(seen, gravity)) {
+                    Diag.d(TAG, "face says $seen, phone upright at $gravity: upside down can't be right, ignored for rotation")
+                    if (pendingHead == null && now - tilt.lastTurnAt >= TURN_WINDOW_MS) steadyLooks++ // like an unclear look
+                } else {
+                    updateHead(seen, r.headSure, now)
+                    checkHeadWithPhone(r, now)
+                }
+            }
             if (r.eyesOpen || !settings.requireEyesOpen) { lastFaceAt = now; lastFaceWall = System.currentTimeMillis(); faceSeenUntil = now + graceMsNow() }
             lastTooDarkAt = 0
         } else {
