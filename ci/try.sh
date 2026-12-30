@@ -53,6 +53,7 @@ press "Keeping the screen on" "Tap to keep the screen on" || fail "Caffeinate tu
 for i in $(seq 1 20); do sleep 3; awake || break; done
 awake && fail "the screen sleeping: it stayed on with Caffeinate off"
 echo "The screen slept once Caffeinate was off"
+grep -q "no glass" <<< "$(adb logcat -d -s Awake)" && fail "the glass of the bar"
 adb logcat -d -s AndroidRuntime | grep -A 25 "Process: $P" && fail "a clean run: Awake crashed"
 adb shell pidof $P >/dev/null || echo "(Awake isn't running any more, which is fine with nothing switched on)"
 echo "All good"

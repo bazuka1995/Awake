@@ -65,8 +65,8 @@ data class Perms(
     val openNotificationSettings: () -> Unit,
 )
 
-/** Whether the floating pill is showing; pages set it back to true when scrolled to the bottom. */
-val LocalPillShown = staticCompositionLocalOf<MutableState<Boolean>?> { null }
+/** Whether the bar with the tabs is showing; pages set it back to true when scrolled to the bottom. */
+val LocalBarShown = staticCompositionLocalOf<MutableState<Boolean>?> { null }
 
 /** The permissions, for the notes that offer to allow one. */
 val LocalPerms = staticCompositionLocalOf<Perms?> { null }
@@ -87,10 +87,10 @@ private val TwoColumns = 600.dp
 fun Page(title: String, status: Status, live: List<LiveLine> = emptyList(),
          scroll: ScrollState = rememberScrollState(), onBack: (() -> Unit)? = null,
          hero: (@Composable () -> Unit)? = null, content: @Composable ColumnScope.() -> Unit) {
-    // At the bottom of the page (or a page too short to scroll), bring the floating pill back.
-    val pillShown = LocalPillShown.current
+    // At the bottom of the page (or a page too short to scroll), bring the bar back.
+    val barShown = LocalBarShown.current
     val atBottom = !scroll.canScrollForward
-    LaunchedEffect(atBottom) { if (atBottom) pillShown?.value = true }
+    LaunchedEffect(atBottom) { if (atBottom) barShown?.value = true }
     var history by remember { mutableStateOf(false) }
     if (history) HistorySheet { history = false }
     // Moved, not made again, when folding or unfolding changes the layout: an open schedule keeps its edits.
@@ -106,7 +106,7 @@ fun Page(title: String, status: Status, live: List<LiveLine> = emptyList(),
     }
     // statusBarsPadding outside the scroll, so content never slides under the clock.
     BoxWithConstraints(Modifier.fillMaxSize().statusBarsPadding(), contentAlignment = Alignment.TopCenter) {
-        val room = Modifier.padding(bottom = 120.dp) // for the floating pill
+        val room = Modifier.navigationBarsPadding().padding(bottom = BarRoom + 8.dp) // for the bar
         when {
             onBack != null -> Column(Modifier.widthIn(max = 640.dp).fillMaxSize().verticalScroll(scroll).then(room)) {
                 Row(verticalAlignment = Alignment.CenterVertically,

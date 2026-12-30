@@ -15,36 +15,19 @@ import androidx.activity.compose.BackHandler
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
 import androidx.activity.result.contract.ActivityResultContracts
-import androidx.compose.foundation.pager.HorizontalPager
 import androidx.compose.foundation.pager.rememberPagerState
 import kotlinx.coroutines.launch
-import androidx.compose.animation.slideInVertically
-import androidx.compose.animation.slideOutVertically
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.input.nestedscroll.NestedScrollConnection
 import androidx.compose.ui.input.nestedscroll.NestedScrollSource
 import androidx.compose.ui.input.nestedscroll.nestedScroll
-import androidx.compose.ui.unit.IntOffset
-import androidx.compose.animation.animateColorAsState
-import androidx.compose.animation.core.FastOutSlowInEasing
-import androidx.compose.animation.core.tween
-import androidx.compose.animation.expandHorizontally
-import androidx.compose.animation.fadeIn
-import androidx.compose.animation.fadeOut
-import androidx.compose.animation.shrinkHorizontally
-import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.*
-import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.semantics.Role
-import androidx.compose.ui.semantics.role
-import androidx.compose.ui.semantics.semantics
-import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.unit.dp
 import androidx.core.content.ContextCompat
 import androidx.lifecycle.compose.LifecycleResumeEffect
@@ -97,9 +80,9 @@ class MainActivity : ComponentActivity() {
     private fun AwakeUi() {
         val settings by SettingsStore.flow.collectAsStateWithLifecycle()
         val status by StatusStore.flow.collectAsStateWithLifecycle()
-        // Swipe left and right between tabs; the pill follows, and tapping the pill scrolls there.
+        // Swipe left and right between tabs; the lens on the bar follows, and tapping the bar scrolls there.
         val pager = rememberPagerState { Tab.entries.size }
-        // The pill highlights the page mostly on screen; the "show the pill again" reset waits until a swipe settles.
+        // The page mostly on screen; the "show the bar again" reset waits until a swipe settles.
         val tab = Tab.entries[pager.currentPage]
         val scope = rememberCoroutineScope()
 
@@ -206,32 +189,33 @@ class MainActivity : ComponentActivity() {
             }
         }
 
-        // The floating pill hides while you scroll down, and comes back when you scroll up,
+        // The bar hides while you scroll down, and comes back when you scroll up,
         // reach the bottom of the page, or change tab.
-        val pillShown = remember { mutableStateOf(true) }
-        LaunchedEffect(pager.settledPage) { pillShown.value = true }
-        val pillScroll = remember {
+        val barShown = remember { mutableStateOf(true) }
+        LaunchedEffect(pager.settledPage) { barShown.value = true }
+        val barScroll = remember {
             object : NestedScrollConnection {
                 override fun onPostScroll(consumed: Offset, available: Offset, source: NestedScrollSource): Offset {
                     // Only when the page really moved, so pushing past the bottom doesn't hide it again.
-                    if (consumed.y < -2f) pillShown.value = false
-                    else if (consumed.y > 2f) pillShown.value = true
+                    if (consumed.y < -2f) barShown.value = false
+                    else if (consumed.y > 2f) barShown.value = true
                     return Offset.Zero
                 }
             }
         }
 
         Box(
-            Modifier.fillMaxSize().background(MaterialTheme.colorScheme.surfaceContainer).nestedScroll(pillScroll)
+            Modifier.fillMaxSize().background(MaterialTheme.colorScheme.surfaceContainer).nestedScroll(barScroll)
         ) {
             // A Box doesn't set the text colour like a Surface does: without this, titles are black in dark mode too.
             CompositionLocalProvider(LocalContentColor provides MaterialTheme.colorScheme.onSurface, LocalPerms provides perms) {
-            val effects = MaterialTheme.motionScheme.defaultEffectsSpec<Float>()
             // On a page inside Settings a swipe goes back to its overview, not to the next tab.
-            HorizontalPager(state = pager, beyondViewportPageCount = 1,
-                userScrollEnabled = tab != Tab.App || settingsPage == null) { page ->
-                CompositionLocalProvider(LocalPillShown provides pillShown) {
-                    when (Tab.entries[page]) {
+            GlassPages(pager, barShown.value, canSwipe = tab != Tab.App || settingsPage == null, onTab = {
+                if (it == Tab.App && tab == Tab.App) settingsPage = null
+                scope.launch { pager.animateScrollToPage(it.ordinal) }
+            }) { page ->
+                CompositionLocalProvider(LocalBarShown provides barShown) {
+                    when (page) {
                         Tab.Eyes -> EyesScreen(settings, status, perms)
                         Tab.Hand -> HandScreen(settings, status)
                         Tab.Rotate -> RotateScreen(settings, status, perms)
@@ -241,19 +225,7 @@ class MainActivity : ComponentActivity() {
                     }
                 }
             }
-            val spatial = MaterialTheme.motionScheme.defaultSpatialSpec<IntOffset>()
-            AnimatedVisibility(
-                visible = pillShown.value,
-                enter = slideInVertically(spatial) { it * 2 } + fadeIn(effects),
-                exit = slideOutVertically(spatial) { it * 2 } + fadeOut(effects),
-                modifier = Modifier.align(Alignment.BottomCenter).navigationBarsPadding().padding(bottom = 16.dp),
-            ) {
-                PillBar(selected = tab, onSelect = {
-                    if (it == Tab.App && tab == Tab.App) settingsPage = null
-                    scope.launch { pager.animateScrollToPage(it.ordinal) }
-                })
-            }
-            SnackbarHost(snackbar, Modifier.align(Alignment.BottomCenter).navigationBarsPadding().padding(bottom = 88.dp).widthIn(max = 600.dp))
+            SnackbarHost(snackbar, Modifier.align(Alignment.BottomCenter).navigationBarsPadding().padding(bottom = BarRoom).widthIn(max = 600.dp))
             }
         }
     }
@@ -271,54 +243,5 @@ class MainActivity : ComponentActivity() {
         runCatching {
             startActivity(Intent(SysSettings.ACTION_REQUEST_IGNORE_BATTERY_OPTIMIZATIONS, "package:$packageName".toUri()))
         }.onFailure { startActivity(Intent(SysSettings.ACTION_IGNORE_BATTERY_OPTIMIZATION_SETTINGS)) }
-    }
-}
-
-/** The floating pill at the bottom; the selected section grows to show its name. */
-@Composable
-private fun PillBar(selected: Tab, onSelect: (Tab) -> Unit, modifier: Modifier = Modifier) {
-    HorizontalFloatingToolbar(
-        expanded = true,
-        modifier = modifier,
-        colors = FloatingToolbarDefaults.vibrantFloatingToolbarColors(),
-    ) {
-        Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
-            Tab.entries.forEach { t -> PillItem(t, t == selected) { onSelect(t) } }
-        }
-    }
-}
-
-@Composable
-private fun PillItem(tab: Tab, selected: Boolean, onClick: () -> Unit) {
-    val colors = MaterialTheme.colorScheme
-    val container by animateColorAsState(
-        if (selected) colors.primary else colors.primaryContainer.copy(alpha = 0f),
-        MaterialTheme.motionScheme.defaultEffectsSpec(), label = "pill",
-    )
-    val content by animateColorAsState(
-        if (selected) colors.onPrimary else colors.onPrimaryContainer,
-        MaterialTheme.motionScheme.defaultEffectsSpec(), label = "pill content",
-    )
-    val spatial = tween<IntSize>(durationMillis = 250, easing = FastOutSlowInEasing)
-    Surface(
-        selected = selected, onClick = onClick, shape = CircleShape,
-        color = container, contentColor = content,
-        modifier = Modifier.height(48.dp).semantics { role = Role.Tab },
-    ) {
-        Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.padding(horizontal = 12.dp)) {
-            Icon(tab.icon, contentDescription = if (selected) null else tab.label, modifier = Modifier.size(24.dp))
-            AnimatedVisibility(
-                visible = selected,
-                enter = expandHorizontally(spatial) + fadeIn(),
-                exit = shrinkHorizontally(spatial) + fadeOut(),
-            ) {
-                // Six tabs only just fit, so the label doesn't grow with large text; the page's title says the same and does.
-                val density = androidx.compose.ui.platform.LocalDensity.current
-                CompositionLocalProvider(androidx.compose.ui.platform.LocalDensity provides
-                    androidx.compose.ui.unit.Density(density.density, minOf(1f, density.fontScale))) {
-                    Text(tab.label, style = MaterialTheme.typography.labelLarge, maxLines = 1, modifier = Modifier.padding(start = 8.dp))
-                }
-            }
-        }
     }
 }

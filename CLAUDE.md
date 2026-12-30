@@ -4,6 +4,8 @@
   This applies to cloud sessions too: the developer has explicitly authorised pushing to `main`, even when the session
   is set up with its own `claude/...` branch. Work on `main` and don't push that branch.
 - Version numbers come from git (see app/build.gradle.kts): code = commit count, name = last `vX.Y` tag + commits since.
+- The bar with the tabs (`ui/Glass.kt`) is Doorman's (the developer's other app), in the wallpaper's colours. `GlassBarTest` checks it, and
+  `./gradlew recordRoborazziDebug` draws the screens into `app/build/outputs/roborazzi/`, to look at.
 
 ## Releases
 - Every push to `main` runs the unit tests, tries the app on an emulator (`ci/try.sh`) and, if both pass, **publishes a

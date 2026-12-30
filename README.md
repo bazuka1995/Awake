@@ -1,7 +1,8 @@
 # Awake
 An Android app to stop your phone from going to sleep. It combines the ideas behind Wakey and KinScreen, and adds rotation control that follows your face.
 
-## Tabs (the floating pill at the bottom, or swipe left and right)
+## Tabs (the bar at the bottom, or swipe left and right)
+A lens of clear glass lies over the open tab. It follows your finger while you swipe, and can be dragged itself. The bar slides away while you scroll down. Before Android 13 the lens is only an outline.
 
 Each tab starts with a status card and a "Right now" card that shows what that section is seeing and deciding (sensor readings are under its Details). Unfolded, those sit on the left with the settings beside them. Longer explanations are behind *Learn more*. Deleting a preset, schedule or app rule, and *Turn everything off*, can be undone for a few seconds; clearing the history, restoring a backup and making a new token ask first. Tap the status card to see the history. Its Copy button copies it as plain text (with the "Why it turned off" filter, just those entries), to paste into a chat or bug report.
 
