@@ -94,20 +94,16 @@ data class Settings(
     val notifOnLockScreen: Boolean = true,
     /** Ask Android 16+ to show the status as a Live Update chip in the status bar (and in islands that show them). */
     val notifLiveUpdate: Boolean = false,
-    /** Show the status in the Essentials Island (through the Tasker Island Integration app) instead of a status bar icon. */
+    /** Show the status in the Island (see [Island]) instead of a status bar icon. */
     val islandEnabled: Boolean = false,
     /** Let Android back the settings up to your Google account (see [CloudBackupAgent]). */
     val cloudBackup: Boolean = true,
     /** Google Drive backup: the signed-in account's email ("" = not signed in), and how often to back up. */
     val driveAccount: String = "",
     val driveFrequency: DriveFrequency = DriveFrequency.ON_CHANGE,
-    /** The token Tasker Island Integration shows in its settings (its commands are ignored without it). */
-    val islandToken: String = "",
-    /** Sent with the Island's buttons and checked when a tap comes back, so other apps can't fake taps. */
-    val islandSecret: String = "",
     /** Caffeinate as a pill of its own in the Island. */
     val islandCaffeinate: IslandCaffeinate = IslandCaffeinate.WHILE_ON,
-    /** Essentials draws Awake's pills on a light chip (its per-app setting): send black icons to match its black text. */
+    /** The Island draws Awake's pills on a light chip (its per-app setting): send black icons to match its black text. */
     val islandChip: Boolean = false,
     /** Island pills show just the icon for what's happening (Caffeinate's adds its end time). Off: icon and text. */
     val islandIconOnly: Boolean = true,
@@ -254,6 +250,8 @@ object SettingsStore {
         // Typed reads that fall back to the default when a value has another type (an old or hand-edited backup):
         // SharedPreferences' own getters would throw, and every start of the app with them.
         val all = sp.all
+        // From when the Island went through Tasker Island Integration (also in older backups).
+        if ("islandToken" in all || "islandSecret" in all) sp.edit { remove("islandToken"); remove("islandSecret") }
         fun b(k: String, def: Boolean) = all[k] as? Boolean ?: def
         fun i(k: String, def: Int) = all[k] as? Int ?: def
         fun l(k: String, def: Long) = all[k] as? Long ?: def
@@ -302,8 +300,6 @@ object SettingsStore {
             cloudBackup = b("cloudBackup", d.cloudBackup),
             driveAccount = str("driveAccount") ?: d.driveAccount,
             driveFrequency = DriveFrequency.entries.firstOrNull { it.name == str("driveFrequency") } ?: d.driveFrequency,
-            islandToken = str("islandToken") ?: d.islandToken,
-            islandSecret = str("islandSecret")?.ifEmpty { null } ?: newToken().also { sp.edit { putString("islandSecret", it) } },
             caffeinateOffWithScreen = b("caffeinateOffWithScreen", d.caffeinateOffWithScreen),
             asleepEndsCaffeinate = b("asleepEndsCaffeinate", d.asleepEndsCaffeinate),
             warnBeforeSleep = b("warnBeforeSleep", d.warnBeforeSleep),
@@ -369,8 +365,6 @@ object SettingsStore {
             putBoolean("cloudBackup", s.cloudBackup)
             putString("driveAccount", s.driveAccount)
             putString("driveFrequency", s.driveFrequency.name)
-            putString("islandToken", s.islandToken)
-            putString("islandSecret", s.islandSecret)
             putBoolean("caffeinateOffWithScreen", s.caffeinateOffWithScreen)
             putBoolean("asleepEndsCaffeinate", s.asleepEndsCaffeinate)
             putBoolean("warnBeforeSleep", s.warnBeforeSleep)
@@ -393,9 +387,9 @@ object SettingsStore {
 
     /**
      * Not backed up: whether Caffeinate is on right now and its timer belong to this moment, not to your setup; the Drive
-     * account and the Island's secret belong to this install (the secret changes with every Island tap).
+     * account belongs to this install.
      */
-    private val NOT_BACKED_UP = setOf("keepOn", "timerEndsAt", "driveAccount", "islandSecret")
+    private val NOT_BACKED_UP = setOf("keepOn", "timerEndsAt", "driveAccount")
 
     /** Every setting (app rules, schedules and presets included) as JSON, to save to a file. */
     @Synchronized
@@ -415,14 +409,13 @@ object SettingsStore {
         val root = runCatching { JSONObject(json) }.getOrNull() ?: return false
         if (root.optString("app") != "dev.awake") return false
         val settings = root.optJSONObject("settings")?.takeIf { it.length() > 0 } ?: return false
-        // Kept from this phone: the Drive sign-in and the Island secret, and the automation token unless the backup
+        // Kept from this phone: the Drive sign-in, and the automation token unless the backup
         // has one (an empty one would let any app's commands through).
         val now = state.value
         val token = settings.optJSONObject("automationToken")?.optString("v").orEmpty().ifEmpty { now.automationToken }
         sp.edit {
             clear()
             if (now.driveAccount.isNotEmpty()) putString("driveAccount", now.driveAccount)
-            putString("islandSecret", now.islandSecret)
             putString("automationToken", token)
             settings.keys().forEach { k ->
                 if (k in NOT_BACKED_UP || k == "automationToken") return@forEach

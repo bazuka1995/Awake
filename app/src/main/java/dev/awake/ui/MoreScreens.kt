@@ -599,38 +599,43 @@ fun AutomationGroup(s: Settings) {
     })
 }
 
-private val IslandHelp = """Shows Awake in the Essentials Island: an icon that changes with what's happening (an eye while it sees you, Zz just before the screen sleeps, a coffee cup for Caffeinate, a moon when it sleeps normally) and, expanded, buttons for Caffeinate, Eyes, Rotate and All off. While it's on, the notification has no status bar icon.
+private val IslandHelp = """Shows Awake in the Island, the app by sameerasw that used to be part of Essentials: an icon that changes with what's happening (an eye while it sees you, Zz just before the screen sleeps, a coffee cup for Caffeinate, a moon when it sleeps normally) and, expanded, buttons for Caffeinate, Eyes, Rotate and All off. While it's on, the notification has no status bar icon.
 
-Setup
-1. Install Tasker Island Integration (github.com/Nes0x/TaskerIslandIntegration). You don't need Tasker for the Island itself.
-2. In Essentials, open Island → Island apps, turn on Tasker Island Integration and approve it.
-3. Open Tasker Island Integration, copy its token, and paste it below.
-4. Turn on "Show in Essentials Island".
+1. Install Island and turn it on.
+2. Turn on "Show in the Island" here.
+3. In Island, open Island apps, turn on Awake and tap Allow.
 
-Buttons
-Tasker Island Integration only tells Tasker about taps, so the buttons need one of these:
-• With Tasker: make a profile Event → Intent Received, action pl.nes0x.taskerislandintegration.TAPPED. Its task: Send Intent, action dev.awake.ISLAND_TAP, package dev.awake, target Broadcast Receiver, extras id:%id and data:%data.
-• Without Tasker: turn on "Allow commands without a token" in Tasker Island Integration. Taps then come straight to Awake, but any app can then send it content and read its taps.
-
-Every tap carries a secret that changes after each tap, so other apps can't press Awake's buttons, even in "Allow commands without a token" mode where they can see the taps."""
+Awake now talks to the Island by itself. Tasker, Tasker Island Integration and its token aren't needed any more."""
 
 @Composable
 fun IslandGroup(s: Settings) {
     val context = LocalContext.current
     var open by remember { mutableStateOf(false) }
     var legend by remember { mutableStateOf(false) }
-    var installed by remember { mutableStateOf(dev.awake.Island.bridgeInstalled(context)) }
-    LifecycleStartEffect(Unit) { installed = dev.awake.Island.bridgeInstalled(context); onStopOrDispose { } }
-    val clipboard = androidx.compose.ui.platform.LocalClipboardManager.current
-    SettingsGroup("Essentials Island", listOfNotNull(
+    // Looked up again when you come back from the Island.
+    var link by remember { mutableStateOf(dev.awake.Island.link(context)) }
+    LifecycleStartEffect(Unit) { link = dev.awake.Island.link(context); onStopOrDispose { } }
+    val installed = link != dev.awake.Island.Link.NOT_INSTALLED
+    val connected = link == dev.awake.Island.Link.CONNECTED
+    SettingsGroup("Island", listOfNotNull(
         {
-            SwitchRow("Show in Essentials Island",
-                if (installed) "A live icon and buttons in the Island, instead of the status bar icon"
-                else if (s.islandEnabled) "Tasker Island Integration isn't installed, so Awake shows nowhere: install it, or turn this off to get the notification back"
-                else "Needs Tasker Island Integration (see How to set it up)",
+            SwitchRow("Show in the Island",
+                if (s.islandEnabled && !connected) "The Island doesn't show Awake yet, so it shows nowhere: see below, or turn this off to get the notification back"
+                else if (installed) "A live icon and buttons in the Island, instead of the status bar icon"
+                else "Needs the Island app by sameerasw (see How to set it up)",
                 s.islandEnabled, { v -> SettingsStore.update { it.copy(islandEnabled = v) }; dev.awake.AwakeService.sync(context) },
                 Icons.Rounded.Lightbulb, enabled = installed || s.islandEnabled)
         },
+        if (s.islandEnabled && !connected) {
+        {
+            ActionRow(if (installed) "Allow Awake in Island" else "Get Island", if (installed) "In Island, open Island apps, turn on Awake and tap Allow"
+                else "The app that draws the Island. It used to be part of Essentials", Icons.Rounded.Link) {
+                val open = dev.awake.Island.host(context)?.let { context.packageManager.getLaunchIntentForPackage(it) }
+                    ?: android.content.Intent(android.content.Intent.ACTION_VIEW, android.net.Uri.parse("https://github.com/sameerasw/Island"))
+                runCatching { context.startActivity(open) }
+            }
+        }
+        } else null,
         if (s.islandEnabled) {
         {
             ActionRow("Hide the notification", "Android needs Awake to have a notification while it runs. Turn off " +
@@ -661,8 +666,8 @@ fun IslandGroup(s: Settings) {
         } else null,
         if (s.islandEnabled) {
         {
-            SwitchRow("Chip background is on", "Black icons, for when Tasker Island Integration's chip option is on in " +
-                "Essentials (the light pill background). Off: white icons for the black Island",
+            SwitchRow("Chip background is on", "Black icons, for when Awake's chip option is on in Island " +
+                "(the light pill background). Off: white icons for the black Island",
                 s.islandChip, { v -> SettingsStore.update { it.copy(islandChip = v) } }, Icons.Rounded.Contrast,
                 enabled = s.islandEnabled)
         }
@@ -692,28 +697,13 @@ fun IslandGroup(s: Settings) {
         },
         {
             Column {
-                ExpandRow("How to set it up", "Install, approve in Essentials, token, and making the buttons work",
+                ExpandRow("How to set it up", "Install Island and allow Awake there",
                     Icons.Rounded.Help, open) { open = !open }
                 Expanding(open) {
                 Surface(color = MaterialTheme.colorScheme.surfaceContainerHigh, shape = RoundedCornerShape(24.dp),
                     modifier = Modifier.padding(horizontal = 16.dp).padding(top = 2.dp).fillMaxWidth()) {
                     Column(Modifier.padding(16.dp)) {
                         Text(IslandHelp, style = MaterialTheme.typography.bodyMedium)
-                        // Saved once you stop typing (or close this), not on every key: each save resends the pills.
-                        var token by remember { mutableStateOf(s.islandToken) }
-                        var typed by remember { mutableStateOf(false) }
-                        fun save() { if (typed) { typed = false; SettingsStore.update { st -> st.copy(islandToken = token) } } }
-                        LaunchedEffect(token) { kotlinx.coroutines.delay(600); save() }
-                        DisposableEffect(Unit) { onDispose { save() } }
-                        // Changed elsewhere (a restore): show the new one, unless you're typing.
-                        LaunchedEffect(s.islandToken) { if (!typed) token = s.islandToken }
-                        OutlinedTextField(token, { token = it.trim(); typed = true },
-                            label = { Text("Tasker Island Integration token") }, singleLine = true,
-                            modifier = Modifier.fillMaxWidth().padding(top = 12.dp))
-                        Row(Modifier.padding(top = 8.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                            FilledTonalButton({ clipboard.setText(androidx.compose.ui.text.AnnotatedString("dev.awake.ISLAND_TAP")) }) { Text("Copy tap action") }
-                            OutlinedButton({ clipboard.setText(androidx.compose.ui.text.AnnotatedString(dev.awake.Island.TAPPED)) }) { Text("Copy TAPPED") }
-                        }
                     }
                 }
                 }

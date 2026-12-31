@@ -86,8 +86,8 @@ object DriveBackup {
                 .collect { schedule(app) }
         }
         scope.launch {
-            // What a backup holds: not Caffeinate's moment-to-moment state, the account or the Island's one-time secret.
-            SettingsStore.flow.map { it.copy(keepOn = false, timerEndsAt = 0, driveAccount = "", islandSecret = "") }
+            // What a backup holds: not Caffeinate's moment-to-moment state or the account.
+            SettingsStore.flow.map { it.copy(keepOn = false, timerEndsAt = 0, driveAccount = "") }
                 .distinctUntilChanged()
                 .drop(1) // what's there at start isn't a change
                 .collect {

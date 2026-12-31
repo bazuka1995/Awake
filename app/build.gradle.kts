@@ -64,7 +64,10 @@ android {
         targetCompatibility = JavaVersion.VERSION_17
     }
 
-    buildFeatures { compose = true }
+    buildFeatures {
+        compose = true
+        aidl = true // the Island (com.sameerasw.island)
+    }
 
     testOptions {
         unitTests {
@@ -98,4 +101,5 @@ dependencies {
     implementation(libs.mlkit.face)
     implementation(libs.glance.appwidget)
     implementation(libs.glance.material3)
+    implementation(libs.gson)
 }

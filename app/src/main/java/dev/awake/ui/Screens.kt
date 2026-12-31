@@ -744,7 +744,7 @@ private fun SettingsOverview(s: Settings, status: Status, perms: Perms, scroll: 
     val missing = listOf(perms.overlay, perms.writeSettings, perms.usageAccess, perms.camera, perms.notifications, perms.batteryUnrestricted).count { !it }
     SettingsGroup(null, listOf(
         { pageRow(SettingsPage.Permissions, if (missing == 0) "Everything is allowed" else "$missing not allowed", Icons.Rounded.VerifiedUser) },
-        { pageRow(SettingsPage.Notification, if (s.islandEnabled) "Showing in the Essentials Island" else "Status, icon, buttons and the Essentials Island",
+        { pageRow(SettingsPage.Notification, if (s.islandEnabled) "Showing in the Island" else "Status, icon, buttons and the Island",
             Icons.Rounded.Notifications) },
         { pageRow(SettingsPage.Backup, if (s.driveAccount.isEmpty()) "Google Drive, your phone's backup, or a file"
             else "Google Drive: " + when (s.driveFrequency) {

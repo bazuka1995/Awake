@@ -44,7 +44,7 @@ class AwakeService : LifecycleService() {
     companion object {
         private const val CH_LOW = "status_low"
         private const val CH_HIGH = "status_high"
-        /** While Awake shows in the Essentials Island: its own channel, so you can switch just this one off in Android. */
+        /** While Awake shows in the Island: its own channel, so you can switch just this one off in Android. */
         const val CH_ISLAND = "status_island"
         private const val NOTIF_ID = 1
         private const val ACTION_OFF = "dev.awake.OFF"
@@ -272,7 +272,6 @@ class AwakeService : LifecycleService() {
                         // Whatever held the camera (a call) may be done by now: the first look goes at once.
                         lastNoFramesAt = 0; noFramesStreak = 0
                         apps.screenOn()
-                        Island.forget() // the pills go again, in case the Island lost them meanwhile
                     }
                     screenOn = true; lastLookAt = 0; lastTouchAt = SystemClock.elapsedRealtime()
                     // Back to a tick a second right away (the screen-off tick may be up to 15 s away).
@@ -341,16 +340,12 @@ class AwakeService : LifecycleService() {
             addAction(Intent.ACTION_BATTERY_CHANGED)
         }
         ContextCompat.registerReceiver(this, receiver, filter, ContextCompat.RECEIVER_NOT_EXPORTED)
-        // Island taps in the bridge's open mode come as a broadcast to no app in particular, which Android only delivers
-        // to receivers registered while running (not to the manifest one). Checked for Awake's secret like any tap.
-        ContextCompat.registerReceiver(this, islandTaps, IntentFilter(Island.TAPPED), ContextCompat.RECEIVER_EXPORTED)
 
         lifecycleScope.launch {
             SettingsStore.flow.collect { s ->
                 val cameraChanged = wantsCamera(s) != wantsCamera(settings)
                 // You turned Caffeinate on (after a fell-asleep pause): that's you, awake and asking for it.
                 if (s.keepOn && !settings.keepOn) asleepHold = false
-                if (settings.islandEnabled && !s.islandEnabled) Island.remove(this@AwakeService)
                 settings = s
                 if (!s.needsService) { stopSelf(); return@collect }
                 if (cameraChanged) goForeground()
@@ -359,8 +354,6 @@ class AwakeService : LifecycleService() {
         }
         handler.post(tick)
     }
-
-    private val islandTaps = IslandTapReceiver()
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
         super.onStartCommand(intent, flags, startId)
@@ -391,7 +384,6 @@ class AwakeService : LifecycleService() {
         handler.removeCallbacksAndMessages(null)
         EventLog.flush()
         runCatching { unregisterReceiver(receiver) }
-        runCatching { unregisterReceiver(islandTaps) }
         runCatching { getSystemService(android.hardware.camera2.CameraManager::class.java).unregisterAvailabilityCallback(cameraFreed) }
         contentResolver.unregisterContentObserver(timeoutObserver)
         if (Build.VERSION.SDK_INT >= 29) runCatching { getSystemService(PowerManager::class.java).removeThermalStatusListener(thermalListener) }
@@ -399,7 +391,7 @@ class AwakeService : LifecycleService() {
         face.shutdown()
         screen.release()
         StatusStore.flow.value = Status(running = false)
-        Island.remove(this)
+        Island.clear()
         val app = applicationContext
         kotlinx.coroutines.CoroutineScope(kotlinx.coroutines.Dispatchers.Default).launch { AwakeWidget.refresh(app) }
         super.onDestroy()
@@ -1332,13 +1324,13 @@ class AwakeService : LifecycleService() {
             channel(CH_HIGH, "Status (high priority)", NotificationManager.IMPORTANCE_DEFAULT,
                 "Near the top of the shade, without sound"),
             channel(CH_ISLAND, "Status while in the Island", NotificationManager.IMPORTANCE_MIN,
-                "Android needs this while Awake runs; Awake shows in the Essentials Island instead. You can turn it off"),
+                "Android needs this while Awake runs; Awake shows in the Island instead. You can turn it off"),
         ))
     }
 
     private fun channelFor(s: Settings, awake: Boolean): String {
         // Caffeinate always shows its coffee cup in the status bar, Live Update or not.
-        // Shown in the Essentials Island instead: no status bar icon.
+        // Shown in the Island instead: no status bar icon.
         if (s.islandEnabled) return CH_ISLAND
         val icon = s.keepOn || s.notifIcon == NotifIcon.ALWAYS || (s.notifIcon == NotifIcon.WHILE_AWAKE && awake)
         // Android only shows status bar icons for notifications above "silent", so the icon needs the normal level
@@ -1427,11 +1419,10 @@ class AwakeService : LifecycleService() {
         val n = NotifContent(title, short, lines.joinToString("\n"), st.awake, icon)
         // Caffeinate in a pill of its own: then the main pill doesn't repeat it (the other checks rest meanwhile).
         val cafPill = s.islandCaffeinate == IslandCaffeinate.ALWAYS || (s.islandCaffeinate == IslandCaffeinate.WHILE_ON && caffeinated)
-        if (s.islandEnabled) Island.showCaffeinate(this, if (!cafPill) null else Island.Caffeinate(caffeinated,
-            base.timerEndsAt.takeIf { caffeinated && it > 0 }?.let { clock(it) }, if (base.timerEndsAt > 0) base.timerMinutes else 0))
         // Caffeinate overrides everything else, so its pill replaces the main one while it's on.
-        if (s.islandEnabled && cafPill && caffeinated) Island.hideMain(this)
-        else if (s.islandEnabled) Island.show(this, Island.Content(
+        Island.show(caffeinate = if (!cafPill) null else Island.Caffeinate(caffeinated,
+            base.timerEndsAt.takeIf { caffeinated && it > 0 }?.let { clock(it) }, if (base.timerEndsAt > 0) base.timerMinutes else 0),
+            main = if (cafPill && caffeinated) null else Island.Content(
             icon = icon,
             text = when { // two words at most
                 caffeinated && base.timerEndsAt > 0 -> clock(base.timerEndsAt)

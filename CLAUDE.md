@@ -7,6 +7,15 @@
 - The bar with the tabs (`ui/Glass.kt`) is Doorman's (the developer's other app), in the wallpaper's colours. `GlassBarTest` checks it, and
   `./gradlew recordRoborazziDebug` draws the screens into `app/build/outputs/roborazzi/`, to look at.
 
+## The Island
+- `Island.kt` says what's shown, `IslandService.kt` is the connection, `ui/IslandPage.kt` the expanded pill. `com/sameerasw/island` (and `aidl/`)
+  is Essentials' own provider SDK, copied unchanged from the Homey app (see its `NOTICE.txt`; the same as upstream on 31 Dec 2026).
+- The Island moved out of Essentials into an app of its own (`com.sameerasw.island`) at the end of 2026. A provider whose SDK only knows
+  `com.sameerasw.essentials` is refused with "This app doesn't trust this version of Island". Tasker Island Integration 1.7.1 has that, so
+  Awake no longer goes through it.
+- Every touch is answered at once (`keepAlive`), or the Island opens the app instead.
+- Not tried on the phone yet: allowing it, the height and camera space of the expanded pills (folded and unfolded), the buttons.
+
 ## Releases
 - Every push to `main` runs the unit tests, tries the app on an emulator (`ci/try.sh`) and, if both pass, **publishes a
   release**. Pushing again before it finishes cancels it. Put `[skip ci]` in the commit message for changes to notes only.

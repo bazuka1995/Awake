@@ -32,8 +32,9 @@
             <action android:name="android.intent.action.MAIN" />
             <category android:name="android.intent.category.HOME" />
         </intent>
-        <!-- Tasker Island Integration: to see whether it's installed, and send it the Island's content. -->
-        <package android:name="pl.nes0x.taskerislandintergration" />
+        <!-- The Island app, and Essentials, which it used to be part of: to see whether they're there and may show Awake. -->
+        <package android:name="com.sameerasw.island" />
+        <package android:name="com.sameerasw.essentials" />
     </queries>
 
     <!-- backupInForeground: Awake's service runs all day, and Android otherwise skips the phone's Google backup of an app
@@ -138,17 +139,19 @@
                 android:resource="@xml/awake_widget" />
         </receiver>
 
-        <!-- Buttons tapped in the Essentials Island (from Tasker Island Integration, or passed on by Tasker).
-             Exported because those apps send them; each tap must carry Awake's Island secret. -->
-        <receiver
-            android:name=".IslandTapReceiver"
+        <!-- Awake's pills in the Island. Exported so that the Island can connect; the SDK refuses every other app, and the
+             Island too until you allowed Awake there. -->
+        <service
+            android:name=".IslandService"
             android:exported="true"
-            tools:ignore="ExportedReceiver">
+            tools:ignore="ExportedService">
             <intent-filter>
-                <action android:name="dev.awake.ISLAND_TAP" />
-                <action android:name="pl.nes0x.taskerislandintegration.TAPPED" />
+                <action android:name="com.sameerasw.island.PROVIDER" />
             </intent-filter>
-        </receiver>
+            <meta-data android:name="com.sameerasw.island.provider.label" android:value="@string/app_name" />
+            <meta-data android:name="com.sameerasw.island.provider.description" android:value="@string/island_description" />
+            <meta-data android:name="com.sameerasw.island.provider.priority" android:value="30" />
+        </service>
 
         <!-- Lets the app you share the log with read that one file. -->
         <provider

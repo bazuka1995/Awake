@@ -24,8 +24,7 @@ private val shapes = Shapes(
 
 /** Material 3 Expressive with wallpaper colours (Android 12+), a blue scheme before that. */
 @Composable
-fun AwakeTheme(content: @Composable () -> Unit) {
-    val dark = isSystemInDarkTheme()
+fun AwakeTheme(dark: Boolean = isSystemInDarkTheme(), content: @Composable () -> Unit) {
     val colors = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
         val c = LocalContext.current
         if (dark) dynamicDarkColorScheme(c) else dynamicLightColorScheme(c)
