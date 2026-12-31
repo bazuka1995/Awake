@@ -766,6 +766,22 @@ private fun SettingsOverview(s: Settings, status: Status, perms: Perms, scroll: 
         }
         } else null,
     ))
+    if (canSeeThrough) SettingsGroup("Look", listOfNotNull(
+        {
+            SwitchRow("See-through bar", "The bar with the tabs is frosted glass too, and stays while you scroll",
+                s.glassBar, { v -> SettingsStore.update { it.copy(glassBar = v) } }, Icons.Rounded.BlurOn)
+        },
+        if (s.glassBar) {
+        {
+            ControlRow("Opacity of the bar", "${s.barOpacity}%", null, Icons.Rounded.Opacity) {
+                NamedSlider(value = s.barOpacity.toFloat(), onValueChange = { v ->
+                    val percent = (v / 10).roundToInt() * 10
+                    if (percent != s.barOpacity) SettingsStore.update { it.copy(barOpacity = percent) }
+                }, valueRange = 0f..90f, steps = 8, onValueChangeFinished = {})
+            }
+        }
+        } else null,
+    ))
     SettingsGroup("History", listOf {
         ActionRow("Why did my screen turn off?", "Every decision Awake made, newest first",
             Icons.Rounded.History, { Icon(Icons.Rounded.ChevronRight, null) }) { history = true }

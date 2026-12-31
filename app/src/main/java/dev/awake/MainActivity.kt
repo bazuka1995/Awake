@@ -210,10 +210,12 @@ class MainActivity : ComponentActivity() {
             // A Box doesn't set the text colour like a Surface does: without this, titles are black in dark mode too.
             CompositionLocalProvider(LocalContentColor provides MaterialTheme.colorScheme.onSurface, LocalPerms provides perms) {
             // On a page inside Settings a swipe goes back to its overview, not to the next tab.
-            GlassPages(pager, barShown.value, canSwipe = tab != Tab.App || settingsPage == null, onTab = {
+            // One that can be seen through needn't get out of the way.
+            val opacity = (settings.barOpacity / 100f).takeIf { settings.glassBar && canSeeThrough }
+            GlassPages(pager, barShown.value || opacity != null, canSwipe = tab != Tab.App || settingsPage == null, onTab = {
                 if (it == Tab.App && tab == Tab.App) settingsPage = null
                 scope.launch { pager.animateScrollToPage(it.ordinal) }
-            }) { page ->
+            }, opacity) { page ->
                 CompositionLocalProvider(LocalBarShown provides barShown) {
                     when (page) {
                         Tab.Eyes -> EyesScreen(settings, status, perms)

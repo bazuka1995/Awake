@@ -114,6 +114,9 @@ data class Settings(
 
     /** Dim the screen for a few seconds before letting it sleep; a touch or a look cancels. */
     val warnBeforeSleep: Boolean = true,
+    /** The bar with the tabs is frosted glass too, with this much of its own colour, in percent. It then stays while a page scrolls. */
+    val glassBar: Boolean = false,
+    val barOpacity: Int = 40,
     val warnSec: Int = 5,
     /** From the setup wizard: wobble above this counts as "in a hand". 0 = use [motionSensitivity]. */
     val customMotionThreshold: Float = 0f,
@@ -303,6 +306,8 @@ object SettingsStore {
             caffeinateOffWithScreen = b("caffeinateOffWithScreen", d.caffeinateOffWithScreen),
             asleepEndsCaffeinate = b("asleepEndsCaffeinate", d.asleepEndsCaffeinate),
             warnBeforeSleep = b("warnBeforeSleep", d.warnBeforeSleep),
+            glassBar = b("glassBar", d.glassBar),
+            barOpacity = i("barOpacity", d.barOpacity).coerceIn(0, 100),
             warnSec = i("warnSec", d.warnSec),
             customMotionThreshold = f("customMotionThreshold", d.customMotionThreshold),
             asleepMode = b("asleepMode", d.asleepMode),
@@ -368,6 +373,8 @@ object SettingsStore {
             putBoolean("caffeinateOffWithScreen", s.caffeinateOffWithScreen)
             putBoolean("asleepEndsCaffeinate", s.asleepEndsCaffeinate)
             putBoolean("warnBeforeSleep", s.warnBeforeSleep)
+            putBoolean("glassBar", s.glassBar)
+            putInt("barOpacity", s.barOpacity)
             putInt("warnSec", s.warnSec)
             putFloat("customMotionThreshold", s.customMotionThreshold)
             putBoolean("asleepMode", s.asleepMode)

@@ -40,14 +40,16 @@ class GlassBarTest {
     private val perms = Perms(true, true, true, true, true, true, {}, {}, {}, {}, {}, {}, {})
     private val shown = mutableStateOf(true)
     private val canSwipe = mutableStateOf(true)
+    private val opacity = mutableStateOf<Float?>(null)
+    private var settings by mutableStateOf(Settings())
 
     private fun show(start: Tab = Tab.Eyes) {
         rule.setContent {
             AwakeTheme {
                 val pager = rememberPagerState(start.ordinal) { Tab.entries.size }
                 val scope = rememberCoroutineScope()
-                GlassPages(pager, shown.value, canSwipe.value, { scope.launch { pager.animateScrollToPage(it.ordinal) } }) {
-                    val s = Settings(); val status = Status()
+                GlassPages(pager, shown.value, canSwipe.value, { scope.launch { pager.animateScrollToPage(it.ordinal) } }, opacity.value) {
+                    val s = settings; val status = Status()
                     CompositionLocalProvider(LocalPerms provides perms, androidx.compose.material3.LocalContentColor provides androidx.compose.material3.MaterialTheme.colorScheme.onSurface) {
                         when (it) {
                             Tab.Eyes -> EyesScreen(s, status, perms)
@@ -77,7 +79,7 @@ class GlassBarTest {
     @Test fun moving() {
         show(); rule.mainClock.autoAdvance = false
         tab(Tab.Rotate).performClick()
-        repeat(4) { rule.mainClock.advanceTimeBy(90); shot("moving-$it") }
+        repeat(10) { rule.mainClock.advanceTimeBy(80); shot("moving-$it") }
     }
 
     @Test fun everyTabOpens() {
@@ -117,5 +119,38 @@ class GlassBarTest {
         show(); shown.value = false; rule.waitForIdle()
         tab(Tab.Eyes).assertDoesNotExist(); shot("hidden")
         shown.value = true; rule.waitForIdle(); tab(Tab.Eyes).assertIsDisplayed()
+    }
+
+    private fun over(name: String) { rule.onRoot().performTouchInput { swipe(center, center.copy(y = centerY - 300f), 800) }; rule.waitForIdle(); shot(name) }
+    @Test fun seeThrough() { opacity.value = .4f; show(Tab.Rotate); over("glass-bar") }
+    @Test @Config(qualifiers = "w412dp-h915dp-night-420dpi") fun seeThroughDark() { opacity.value = .4f; show(Tab.Rotate); over("glass-bar-dark") }
+    @Test fun seeThroughClear() { opacity.value = 0f; show(Tab.Rotate); over("glass-bar-0") }
+    @Test @Config(qualifiers = "w852dp-h883dp-390dpi") fun seeThroughUnfolded() { opacity.value = .4f; show(Tab.Rotate); over("glass-bar-unfolded") }
+    /** Before Android 13 there's nothing to see through with, so it stays as it was. */
+    @Test @Config(sdk = [31]) fun seeThroughWithoutGlass() { opacity.value = .4f; show(Tab.Rotate); shot("glass-bar-android-12") }
+
+    /** From 0 to [to]. How far it shot past, and when it stood still. */
+    private fun flight(to: Float): Pair<Float, Float> {
+        val f = Follower(0f); var t = 0f; var most = 0f
+        while (!f.isAt(to)) { t += .008f; f.follow(to, .008f, false, bounce(to), 16f); most = maxOf(most, f.value - to); org.junit.Assert.assertTrue(t < 3) }
+        return most to t
+    }
+
+    @Test fun theLensShootsALittlePastAndSettles() {
+        val (near, time) = flight(1f); org.junit.Assert.assertTrue("$near", near in .1f..(.2f)); org.junit.Assert.assertTrue("$time", time in .5f..1.3f)
+        val (far, _) = flight(5f); org.junit.Assert.assertTrue("$far", far in .1f..(.3f))
+    }
+    @Test fun seeThroughFirst() { opacity.value = .4f; show(Tab.entries[0]); over("glass-bar-first") }
+
+    @Test fun seeThroughCanBeChosen() {
+        SettingsStore.init(ApplicationProvider.getApplicationContext())
+        settings = SettingsStore.value; show(Tab.App)
+        rule.onNodeWithContentDescription("Opacity of the bar").assertDoesNotExist()
+        rule.onNodeWithText("See-through bar").performScrollTo().performClick()
+        org.junit.Assert.assertTrue(SettingsStore.value.glassBar)
+        settings = SettingsStore.value; opacity.value = .4f; rule.waitForIdle()
+        rule.onNodeWithContentDescription("Opacity of the bar").performScrollTo().performSemanticsAction(androidx.compose.ui.semantics.SemanticsActions.SetProgress) { it(70f) }
+        org.junit.Assert.assertEquals(70, SettingsStore.value.barOpacity)
+        settings = SettingsStore.value; rule.waitForIdle(); shot("settings-glass-bar")
     }
 }

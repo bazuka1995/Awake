@@ -6,6 +6,7 @@
 - Version numbers come from git (see app/build.gradle.kts): code = commit count, name = last `vX.Y` tag + commits since.
 - The bar with the tabs (`ui/Glass.kt`) is Doorman's (the developer's other app), in the wallpaper's colours. `GlassBarTest` checks it, and
   `./gradlew recordRoborazziDebug` draws the screens into `app/build/outputs/roborazzi/`, to look at.
+  The see-through bar, its opacity and the bounce of the lens came on 31 Dec 2026; Doorman's notes say how they're made. With it on, the bar doesn't hide while scrolling, as the developer asked.
 
 ## The Island
 - `Island.kt` says what's shown, `IslandService.kt` is the connection, `ui/IslandPage.kt` the expanded pill. `com/sameerasw/island` (and `aidl/`)
